@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import glob
 import json
+import mimetypes
 import os
 import socket
 import sys
@@ -25,6 +26,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import yaml
+
+mimetypes.add_type("application/wasm", ".wasm")
+mimetypes.add_type("application/javascript", ".mjs")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HTML_PATH = Path(__file__).resolve().parent / "web_ui.html"
@@ -48,6 +52,21 @@ def resolve_data_dir(explicit: str | None = None) -> Path:
     if (REPO_ROOT / "index.yaml").exists():
         return REPO_ROOT
     return nested
+
+
+def resolve_solidcraft_dir(explicit: str | None = None) -> Path | None:
+    candidates = []
+    if explicit:
+        candidates.append(Path(explicit).expanduser())
+    env_dir = os.environ.get("SOLIDCRAFT_WEB_DIR")
+    if env_dir:
+        candidates.append(Path(env_dir).expanduser())
+    candidates.extend([REPO_ROOT / "solidcraft-web", Path.home() / "solidcraft-web"])
+    for cand in candidates:
+        resolved = cand.resolve()
+        if (resolved / "index.html").exists():
+            return resolved
+    return None
 
 
 def load_yaml_file(path: Path) -> dict:
@@ -205,14 +224,42 @@ def build_inventory_payload(data_dir: Path) -> dict:
     }
 
 
+def list_cad_files(data_dir: Path) -> list[dict]:
+    """Discover .sc, .step, .stp, .glb, and .stl files under data/projects/."""
+    exts = {".sc", ".step", ".stp", ".glb", ".stl"}
+    projects_dir = data_dir / "projects"
+    if not projects_dir.exists():
+        return []
+    found: list[dict] = []
+    for p in sorted(projects_dir.rglob("*")):
+        if p.is_file() and p.suffix.lower() in exts:
+            rel = str(p.relative_to(data_dir))
+            found.append(
+                {
+                    "name": p.name,
+                    "ext": p.suffix.lower(),
+                    "path": rel,
+                    "size_kb": round(p.stat().st_size / 1024, 1),
+                }
+            )
+    return found
+
+
 class WorkshopHTTPServer(ThreadingHTTPServer):
-    def __init__(self, server_address: tuple[str, int], handler_cls, data_dir: Path):
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        handler_cls,
+        data_dir: Path,
+        solidcraft_dir: Path | None = None,
+    ):
         self.data_dir = data_dir
+        self.solidcraft_dir = solidcraft_dir
         super().__init__(server_address, handler_cls)
 
 
 class WorkshopRequestHandler(BaseHTTPRequestHandler):
-    server_version = "WorkshopWebUI/1.1"
+    server_version = "WorkshopWebUI/1.2"
 
     def log_message(self, format: str, *args) -> None:
         return
@@ -234,10 +281,28 @@ class WorkshopRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(html_bytes)
 
+    def _serve_static(self, file_path: Path, coop_headers: bool = False) -> None:
+        if not file_path.exists() or not file_path.is_file():
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "File not found"})
+            return
+        ctype, _ = mimetypes.guess_type(str(file_path))
+        if file_path.suffix.lower() == ".wasm":
+            ctype = "application/wasm"
+        data = file_path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", ctype or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        if coop_headers:
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
         data_dir: Path = self.server.data_dir  # type: ignore[attr-defined]
+        solidcraft_dir: Path | None = self.server.solidcraft_dir  # type: ignore[attr-defined]
 
         if path in ("/", "/index.html"):
             if not HTML_PATH.exists():
@@ -251,6 +316,40 @@ class WorkshopRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, build_inventory_payload(data_dir))
             except Exception as exc:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            return
+
+        if path == "/api/cad-files":
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "solidcraft_web_available": solidcraft_dir is not None,
+                    "files": list_cad_files(data_dir),
+                },
+            )
+            return
+
+        if path == "/api/cad-file":
+            qs = parse_qs(parsed.query)
+            rel = qs.get("path", [""])[0]
+            target = (data_dir / rel).resolve()
+            if not rel or not str(target).startswith(str(data_dir.resolve())):
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Invalid path"})
+                return
+            self._serve_static(target)
+            return
+
+        if path == "/solidcraft" or path.startswith("/solidcraft/"):
+            if solidcraft_dir is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "solidcraft-web not configured"})
+                return
+            rel = path[len("/solidcraft"):].lstrip("/") or "index.html"
+            target = (solidcraft_dir / rel).resolve()
+            if not str(target).startswith(str(solidcraft_dir.resolve())):
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Invalid path"})
+                return
+            if target.is_dir():
+                target = target / "index.html"
+            self._serve_static(target, coop_headers=True)
             return
 
         if path == "/api/snapmaker-live":
@@ -287,16 +386,28 @@ def main() -> None:
         default=None,
         help="Path to the workshop data directory (default: $WORKSHOP_DATA_DIR or ./data)",
     )
+    parser.add_argument(
+        "--solidcraft-dir",
+        default=None,
+        help="Path to extracted solidcraft-web directory (default: $SOLIDCRAFT_WEB_DIR or ./solidcraft-web)",
+    )
     args = parser.parse_args()
 
     data_dir = resolve_data_dir(args.data_dir)
-    server = WorkshopHTTPServer((args.host, args.port), WorkshopRequestHandler, data_dir=data_dir)
+    solidcraft_dir = resolve_solidcraft_dir(args.solidcraft_dir)
+    server = WorkshopHTTPServer(
+        (args.host, args.port),
+        WorkshopRequestHandler,
+        data_dir=data_dir,
+        solidcraft_dir=solidcraft_dir,
+    )
     lan_ip = get_lan_ip()
     print("Workshop Web UI running on:")
-    print(f"  Data dir: {data_dir}")
-    print(f"  Local:    http://127.0.0.1:{args.port}")
+    print(f"  Data dir:       {data_dir}")
+    print(f"  SolidCraft Web: {solidcraft_dir or 'not configured (optional)'}")
+    print(f"  Local:          http://127.0.0.1:{args.port}")
     if args.host == "0.0.0.0":
-        print(f"  Network:  http://{lan_ip}:{args.port}")
+        print(f"  Network:        http://{lan_ip}:{args.port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

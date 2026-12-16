@@ -6,3 +6,6 @@ __pycache__/
 
 # Private workshop inventory data repository (cloned separately into data/)
 /data/
+
+# Optional local SolidCraft Web (WASM) bundle
+/solidcraft-web/
