@@ -1,0 +1,20 @@
+id: M-001
+name: Example 3D Printer
+manufacturer: ExampleCo
+model: Printer Pro
+category: 3D Printer
+status: operational
+
+network:
+  ip: 192.0.2.100
+  moonraker_api: http://192.0.2.100:7125
+
+specs:
+  build_volume_mm:
+    x: 250
+    y: 250
+    z: 250
+  filament_diameter_mm: 1.75
+  supported_materials:
+    - PLA
+    - PETG

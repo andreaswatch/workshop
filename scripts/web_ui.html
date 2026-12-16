@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Workshop Inventory</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #273449;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --blue: #60a5fa;
+      --red: #ef4444;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+    }
+    .header-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .meta-pills {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .pill {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .controls {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    input[type="search"], select {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 0.95rem;
+      outline: none;
+    }
+    input[type="search"] {
+      flex: 1 1 220px;
+      min-width: 0;
+    }
+    input[type="search"]:focus, select:focus {
+      border-color: var(--accent);
+    }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+    .tab-btn {
+      background: var(--surface);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #082f49;
+      border-color: var(--accent);
+    }
+    main {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.1s ease;
+    }
+    .card:hover {
+      border-color: var(--accent);
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .id-badge {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.12);
+      padding: 2px 8px;
+      border-radius: 6px;
+    }
+    .status-badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .st-in_stock, .st-available, .st-operational {
+      background: rgba(34, 197, 94, 0.16);
+      color: #4ade80;
+    }
+    .st-partial_stock {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fbbf24;
+    }
+    .st-mounted, .st-installed {
+      background: rgba(96, 165, 250, 0.18);
+      color: #93c5fd;
+    }
+    .card-title {
+      font-size: 1rem;
+      font-weight: 600;
+      margin: 0;
+    }
+    .card-sub {
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: auto;
+      padding-top: 4px;
+    }
+    .tag {
+      font-size: 0.74rem;
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 2px 8px;
+      border-radius: 6px;
+    }
+    .tag-warn {
+      background: rgba(239, 68, 68, 0.2);
+      color: #fca5a5;
+    }
+    .empty {
+      text-align: center;
+      padding: 40px 16px;
+      color: var(--muted);
+    }
+    dialog {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      max-width: 680px;
+      width: calc(100% - 24px);
+      padding: 0;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    }
+    dialog::backdrop {
+      background: rgba(2, 6, 23, 0.75);
+      backdrop-filter: blur(3px);
+    }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .modal-body {
+      padding: 16px 18px;
+      max-height: 75vh;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .close-btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    pre {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 0.8rem;
+      margin: 0;
+    }
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    a:hover { text-decoration: underline; }
+    .live-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.84rem;
+    }
+    @media (max-width: 600px) {
+      .grid { grid-template-columns: 1fr; }
+      header { padding: 10px 12px; }
+      main { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="top-row">
+        <h1>Workshop Inventory</h1>
+        <div class="meta-pills" id="meta-pills">Loading...</div>
+      </div>
+      <div class="controls">
+        <input id="search-input" type="search" placeholder="Search ID, name, ASIN, MCU, material..." autocomplete="off" />
+        <select id="status-filter">
+          <option value="all">All Statuses</option>
+          <option value="in_stock">Full Stock (in_stock)</option>
+          <option value="partial_stock">Partial Stock</option>
+          <option value="mounted">Mounted</option>
+          <option value="installed">Installed</option>
+          <option value="available">Available</option>
+        </select>
+        <select id="domain-filter">
+          <option value="all">All Categories / Files</option>
+        </select>
+      </div>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="accessories">Accessories &amp; Parts</button>
+        <button class="tab-btn" data-tab="machines">Machines &amp; Server</button>
+        <button class="tab-btn" data-tab="projects">Projects</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div id="content" class="grid"></div>
+  </main>
+
+  <dialog id="detail-modal">
+    <div class="modal-head">
+      <div>
+        <div id="modal-id" class="id-badge"></div>
+        <h2 id="modal-title" style="margin: 6px 0 0; font-size: 1.08rem;"></h2>
+      </div>
+      <button class="close-btn" id="modal-close">Close</button>
+    </div>
+    <div class="modal-body" id="modal-body"></div>
+  </dialog>
+
+  <script>
+    let DATA = null;
+    let ACTIVE_TAB = "accessories";
+
+    const searchEl = document.getElementById("search-input");
+    const statusEl = document.getElementById("status-filter");
+    const domainEl = document.getElementById("domain-filter");
+    const contentEl = document.getElementById("content");
+    const modal = document.getElementById("detail-modal");
+
+    document.getElementById("modal-close").onclick = () => modal.close();
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) modal.close();
+    });
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        ACTIVE_TAB = btn.dataset.tab;
+        const isAcc = ACTIVE_TAB === "accessories";
+        statusEl.style.display = isAcc ? "" : "none";
+        domainEl.style.display = isAcc ? "" : "none";
+        render();
+      });
+    });
+
+    [searchEl, statusEl, domainEl].forEach((el) => el.addEventListener("input", render));
+
+    function esc(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function openDetail(title, id, htmlBody) {
+      document.getElementById("modal-id").textContent = id;
+      document.getElementById("modal-title").textContent = title;
+      document.getElementById("modal-body").innerHTML = htmlBody;
+      modal.showModal();
+    }
+
+    function renderAccessories() {
+      const q = searchEl.value.trim().toLowerCase();
+      const st = statusEl.value;
+      const dom = domainEl.value;
+
+      const filtered = DATA.accessories.filter((a) => {
+        if (st !== "all" && a.status !== st) return false;
+        if (dom !== "all" && a.spec_file !== dom) return false;
+        if (q) {
+          const hay = JSON.stringify(a).toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        contentEl.innerHTML = `<div class="empty">No matching items found.</div>`;
+        return;
+      }
+
+      contentEl.innerHTML = "";
+      for (const a of filtered) {
+        const card = document.createElement("article");
+        card.className = "card";
+        const qty = a.stock?.quantity ? `${a.stock.quantity} ${a.stock.unit || ""}`.trim() : "";
+        const asin = a.source?.asin ? `ASIN: ${a.source.asin}` : "";
+        const issue = a.stock?.hardware_issue ? `<span class="tag tag-warn">Hardware Issue</span>` : "";
+        const mRef = a.machine_ref ? `<span class="tag">Machine: ${esc(a.machine_ref)}</span>` : "";
+
+        card.innerHTML = `
+          <div class="card-head">
+            <span class="id-badge">${esc(a.id)}</span>
+            <span class="status-badge st-${esc(a.status)}">${esc(a.status)}</span>
+          </div>
+          <h3 class="card-title">${esc(a.name)}</h3>
+          <div class="card-sub">${esc(a.category)} · ${esc(a.domain)}</div>
+          <div class="tags">
+            ${qty ? `<span class="tag">${esc(qty)}</span>` : ""}
+            ${mRef}
+            ${asin ? `<span class="tag">${esc(asin)}</span>` : ""}
+            ${issue}
+          </div>
+        `;
+        card.onclick = () => {
+          const link = a.source?.url
+            ? `<p><a href="${esc(a.source.url)}" target="_blank" rel="noopener">Open Product Page ↗</a></p>`
+            : "";
+          const notes = a.notes ? `<p><strong>Notes:</strong> ${esc(a.notes)}</p>` : "";
+          openDetail(
+            a.name,
+            `${a.id} · ${a.spec_file}`,
+            `${link}${notes}<pre>${esc(JSON.stringify(a.raw, null, 2))}</pre>`
+          );
+        };
+        contentEl.appendChild(card);
+      }
+    }
+
+    function renderMachines() {
+      const q = searchEl.value.trim().toLowerCase();
+      const filtered = DATA.machines.filter((m) => !q || JSON.stringify(m).toLowerCase().includes(q));
+      if (!filtered.length) {
+        contentEl.innerHTML = `<div class="empty">No matching machines found.</div>`;
+        return;
+      }
+
+      contentEl.innerHTML = "";
+      for (const m of filtered) {
+        const card = document.createElement("article");
+        card.className = "card";
+        const ip = m.details?.network?.ip ? `<span class="tag">IP: ${esc(m.details.network.ip)}</span>` : "";
+        card.innerHTML = `
+          <div class="card-head">
+            <span class="id-badge">${esc(m.id)}</span>
+            <span class="status-badge st-${esc(m.status)}">${esc(m.status)}</span>
+          </div>
+          <h3 class="card-title">${esc(m.name)}</h3>
+          <div class="card-sub">${esc(m.category)}</div>
+          <div class="tags">
+            ${ip}
+            <span class="tag">${esc(m.spec_file)}</span>
+          </div>
+        `;
+        card.onclick = async () => {
+          const hasMoonraker = Boolean(
+            m.details?.network?.moonraker_api || m.details?.network?.live_query_script
+          );
+          let extra = "";
+          if (hasMoonraker) {
+            extra = `<div class="live-box" id="live-telemetry-box">Querying ${esc(m.name)} live telemetry...</div>`;
+          }
+          openDetail(
+            m.name,
+            `${m.id} · ${m.spec_file}`,
+            `${extra}<pre>${esc(JSON.stringify(m.details, null, 2))}</pre>`
+          );
+          if (hasMoonraker) {
+            try {
+              const r = await fetch(`/api/snapmaker-live?id=${encodeURIComponent(m.id)}`);
+              const res = await r.json();
+              const box = document.getElementById("live-telemetry-box");
+              if (box) {
+                box.innerHTML = res.online
+                  ? `<strong>Live Telemetry (Online):</strong><pre style="margin-top:8px">${esc(JSON.stringify(res.live, null, 2))}</pre>`
+                  : `<strong>Printer Offline:</strong> Using <code>last_live_snapshot</code> from YAML.`;
+              }
+            } catch (_) {}
+          }
+        };
+        contentEl.appendChild(card);
+      }
+    }
+
+    function renderProjects() {
+      if (!DATA.projects.length) {
+        contentEl.innerHTML = `<div class="empty">No projects registered in <code>index.yaml</code> yet.</div>`;
+        return;
+      }
+      contentEl.innerHTML = "";
+      for (const p of DATA.projects) {
+        const card = document.createElement("article");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="card-head">
+            <span class="id-badge">${esc(p.id)}</span>
+            <span class="status-badge st-${esc(p.status || "available")}">${esc(p.status || "planned")}</span>
+          </div>
+          <h3 class="card-title">${esc(p.title || p.name)}</h3>
+          <pre>${esc(JSON.stringify(p.details, null, 2))}</pre>
+        `;
+        contentEl.appendChild(card);
+      }
+    }
+
+    function render() {
+      if (!DATA) return;
+      if (ACTIVE_TAB === "accessories") renderAccessories();
+      else if (ACTIVE_TAB === "machines") renderMachines();
+      else renderProjects();
+    }
+
+    async function init() {
+      const res = await fetch("/api/inventory");
+      DATA = await res.json();
+
+      document.getElementById("meta-pills").innerHTML = `
+        <span class="pill">${DATA.counts.machines} Machines</span>
+        <span class="pill">${DATA.counts.accessories} Accessories</span>
+        <span class="pill">Updated ${esc(DATA.updated_at || "")}</span>
+      `;
+
+      const files = [...new Set(DATA.accessories.map((a) => a.spec_file).filter(Boolean))];
+      for (const f of files) {
+        const opt = document.createElement("option");
+        opt.value = f;
+        opt.textContent = f.replace("specs/accessories/", "").replace(".yaml", "");
+        domainEl.appendChild(opt);
+      }
+
+      render();
+    }
+
+    init();
+  </script>
+</body>
+</html>

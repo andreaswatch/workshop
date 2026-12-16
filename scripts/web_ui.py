@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""
+Lightweight Workshop Inventory & Machine Browser Web UI.
+Reads index.yaml, specs/machines/*.yaml, specs/accessories/*.yaml, and projects/*/
+directly from disk on every request (zero database overhead).
+
+Usage:
+  python3 scripts/web_ui.py                          # Serve ./data on 0.0.0.0:8080
+  python3 scripts/web_ui.py --data-dir ./data        # Explicit data directory
+  python3 scripts/web_ui.py --port 8090              # Custom port
+  python3 scripts/web_ui.py --host 127.0.0.1         # Localhost only
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import socket
+import sys
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+HTML_PATH = Path(__file__).resolve().parent / "web_ui.html"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    from snapmaker_live import query_live as query_snapmaker_live
+except Exception:
+    query_snapmaker_live = None
+
+
+def resolve_data_dir(explicit: str | None = None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    env_dir = os.environ.get("WORKSHOP_DATA_DIR")
+    if env_dir:
+        return Path(env_dir).expanduser().resolve()
+    nested = REPO_ROOT / "data"
+    if (nested / "index.yaml").exists():
+        return nested
+    if (REPO_ROOT / "index.yaml").exists():
+        return REPO_ROOT
+    return nested
+
+
+def load_yaml_file(path: Path) -> dict:
+    with path.open("r", encoding="utf-8") as fh:
+        return yaml.safe_load(fh) or {}
+
+
+def build_inventory_payload(data_dir: Path) -> dict:
+    """Aggregate index.yaml, machine specs, accessory specs, and projects."""
+    index_path = data_dir / "index.yaml"
+    if not index_path.exists():
+        raise FileNotFoundError(
+            f"index.yaml not found in {data_dir}. Clone your private data repository into {data_dir} "
+            "or pass --data-dir / set WORKSHOP_DATA_DIR."
+        )
+    index_data = load_yaml_file(index_path)
+
+    machines_by_id: dict[str, dict] = {}
+    for entry in index_data.get("machines", []):
+        spec_rel = entry.get("spec_file")
+        spec_data = {}
+        if spec_rel:
+            spec_path = data_dir / spec_rel
+            if spec_path.exists():
+                spec_data = load_yaml_file(spec_path)
+        merged = {
+            "id": entry.get("id"),
+            "name": entry.get("name"),
+            "category": entry.get("category"),
+            "status": entry.get("status"),
+            "spec_file": spec_rel,
+            "details": spec_data,
+        }
+        machines_by_id[merged["id"]] = merged
+
+    accessory_details_by_id: dict[str, dict] = {}
+    accessory_domains: dict[str, str] = {}
+    for acc_file in sorted(glob.glob(str(data_dir / "specs" / "accessories" / "*.yaml"))):
+        acc_path = Path(acc_file)
+        rel_path = str(acc_path.relative_to(data_dir))
+        acc_data = load_yaml_file(acc_path)
+        domain = acc_data.get("domain") or acc_path.stem.replace("-", " ").title()
+        accessory_domains[rel_path] = domain
+        for item in acc_data.get("items", []):
+            if "id" in item:
+                accessory_details_by_id[item["id"]] = {
+                    "domain": domain,
+                    "spec_file": rel_path,
+                    "item": item,
+                }
+
+    accessories: list[dict] = []
+    for entry in index_data.get("accessories", []):
+        aid = entry.get("id")
+        detail_wrap = accessory_details_by_id.get(aid, {})
+        item = detail_wrap.get("item", {})
+        spec_rel = entry.get("spec_file") or detail_wrap.get("spec_file")
+        domain = detail_wrap.get("domain") or accessory_domains.get(spec_rel or "", "General")
+        accessories.append(
+            {
+                "id": aid,
+                "name": entry.get("name"),
+                "machine_ref": entry.get("machine_ref"),
+                "compatible_machine_refs": item.get("compatible_machine_refs", []),
+                "status": entry.get("status"),
+                "category": item.get("category", "Uncategorized"),
+                "domain": domain,
+                "spec_file": spec_rel,
+                "stock": item.get("stock", {}),
+                "source": item.get("source", {}),
+                "specs": item.get("specs", {}),
+                "notes": item.get("notes", ""),
+                "raw": item,
+            }
+        )
+
+    projects: list[dict] = []
+    for entry in index_data.get("projects", []):
+        proj_rel = entry.get("spec_file") or entry.get("path")
+        proj_data = {}
+        if proj_rel:
+            p_path = data_dir / proj_rel
+            if p_path.is_dir():
+                p_path = p_path / "project.yaml"
+            if p_path.exists():
+                proj_data = load_yaml_file(p_path)
+        projects.append({**entry, "details": proj_data})
+
+    return {
+        "schema_version": index_data.get("schema_version", "1.0"),
+        "updated_at": index_data.get("updated_at"),
+        "counts": {
+            "machines": len(machines_by_id),
+            "accessories": len(accessories),
+            "projects": len(projects),
+        },
+        "machines": list(machines_by_id.values()),
+        "accessories": accessories,
+        "projects": projects,
+    }
+
+
+class WorkshopHTTPServer(ThreadingHTTPServer):
+    def __init__(self, server_address: tuple[str, int], handler_cls, data_dir: Path):
+        self.data_dir = data_dir
+        super().__init__(server_address, handler_cls)
+
+
+class WorkshopRequestHandler(BaseHTTPRequestHandler):
+    server_version = "WorkshopWebUI/1.1"
+
+    def log_message(self, format: str, *args) -> None:
+        return
+
+    def _send_json(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_html(self, html_bytes: bytes) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(html_bytes)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(html_bytes)
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        data_dir: Path = self.server.data_dir  # type: ignore[attr-defined]
+
+        if path in ("/", "/index.html"):
+            if not HTML_PATH.exists():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "web_ui.html not found"})
+                return
+            self._send_html(HTML_PATH.read_bytes())
+            return
+
+        if path == "/api/inventory":
+            try:
+                self._send_json(HTTPStatus.OK, build_inventory_payload(data_dir))
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            return
+
+        if path == "/api/snapmaker-live":
+            if query_snapmaker_live is None:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "snapmaker_live module unavailable"})
+                return
+            qs = parse_qs(parsed.query)
+            machine_id = qs.get("id", [None])[0]
+            try:
+                live = query_snapmaker_live(data_dir=data_dir, machine_id=machine_id)
+                self._send_json(HTTPStatus.OK, {"online": True, "live": live})
+            except Exception as exc:
+                self._send_json(HTTPStatus.OK, {"online": False, "error": str(exc)})
+            return
+
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+
+def get_lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Serve the Workshop Inventory Web UI.")
+    parser.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
+    parser.add_argument("--port", type=int, default=8080, help="Port to listen on (default: 8080)")
+    parser.add_argument(
+        "--data-dir",
+        default=None,
+        help="Path to the workshop data directory (default: $WORKSHOP_DATA_DIR or ./data)",
+    )
+    args = parser.parse_args()
+
+    data_dir = resolve_data_dir(args.data_dir)
+    server = WorkshopHTTPServer((args.host, args.port), WorkshopRequestHandler, data_dir=data_dir)
+    lan_ip = get_lan_ip()
+    print("Workshop Web UI running on:")
+    print(f"  Data dir: {data_dir}")
+    print(f"  Local:    http://127.0.0.1:{args.port}")
+    if args.host == "0.0.0.0":
+        print(f"  Network:  http://{lan_ip}:{args.port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down Workshop Web UI.")
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.DS_Store
+*.swp
+.env
+
+# Private workshop inventory data repository (cloned separately into data/)
+/data/

@@ -1,0 +1,14 @@
+domain: 3D Printing Accessories
+
+items:
+  - id: A-001
+    name: Textured PEI Build Plate
+    category: Build Plate
+    machine_ref: M-001
+    status: available
+    stock:
+      quantity: 1
+      unit: pcs
+    specs:
+      size_mm: "250x250"
+    notes: Example accessory entry.

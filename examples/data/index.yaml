@@ -1,0 +1,24 @@
+# Example Workshop Reference Registry
+
+schema_version: "1.0"
+updated_at: "2026-01-01"
+
+machines:
+  - id: M-001
+    name: Example 3D Printer
+    category: 3D Printer (FDM)
+    status: operational
+    spec_file: specs/machines/M-001-example-printer.yaml
+
+accessories:
+  - id: A-001
+    name: Textured PEI Build Plate
+    machine_ref: M-001
+    status: available
+    spec_file: specs/accessories/example-accessories.yaml
+
+projects:
+  - id: P-001
+    title: Example Enclosure
+    status: planned
+    spec_file: projects/_template/project.yaml

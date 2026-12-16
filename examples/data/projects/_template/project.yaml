@@ -1,0 +1,16 @@
+id: P-001
+title: Project Template
+status: planned  # planned | active | paused | completed
+priority: medium # low | medium | high
+created_at: "2026-01-01"
+target_date: null
+
+# Cross-references via unique IDs
+machine_refs:
+  - M-001
+accessory_refs:
+  - A-001
+
+materials_needed: []
+summary: >
+  Brief description of project goals, dimensions, and constraints.
