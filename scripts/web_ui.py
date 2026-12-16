@@ -19,7 +19,10 @@ import json
 import mimetypes
 import os
 import socket
+import subprocess
 import sys
+import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -363,6 +366,58 @@ class WorkshopRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {"online": True, "live": live})
             except Exception as exc:
                 self._send_json(HTTPStatus.OK, {"online": False, "error": str(exc)})
+            return
+
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        data_dir: Path = self.server.data_dir  # type: ignore[attr-defined]
+
+        if path == "/api/update":
+            repos = [("workshop", REPO_ROOT)]
+            if (data_dir / ".git").exists() and data_dir.resolve() != REPO_ROOT.resolve():
+                repos.append(("workshop-data", data_dir))
+            results = []
+            all_ok = True
+            for label, repo_path in repos:
+                try:
+                    proc = subprocess.run(
+                        ["git", "pull", "--ff-only"],
+                        cwd=str(repo_path),
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    if proc.returncode != 0:
+                        all_ok = False
+                    results.append(
+                        {
+                            "repo": label,
+                            "returncode": proc.returncode,
+                            "stdout": proc.stdout.strip(),
+                            "stderr": proc.stderr.strip(),
+                        }
+                    )
+                except Exception as exc:
+                    all_ok = False
+                    results.append({"repo": label, "returncode": -1, "stdout": "", "stderr": str(exc)})
+            self._send_json(HTTPStatus.OK if all_ok else HTTPStatus.BAD_REQUEST, {"ok": all_ok, "results": results})
+            return
+
+        if path == "/api/restart":
+            self._send_json(HTTPStatus.OK, {"ok": True, "message": "Restarting Workshop Web UI..."})
+
+            def _do_restart() -> None:
+                time.sleep(0.3)
+                try:
+                    self.server.server_close()
+                except Exception:
+                    pass
+                os.execv(sys.executable, [sys.executable, *sys.argv])
+
+            threading.Thread(target=_do_restart, daemon=True).start()
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})

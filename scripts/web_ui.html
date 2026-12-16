@@ -278,7 +278,11 @@
     <div class="header-inner">
       <div class="top-row">
         <h1>Workshop Inventory</h1>
-        <div class="meta-pills" id="meta-pills">Loading...</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="meta-pills" id="meta-pills">Loading...</div>
+          <button class="close-btn" id="btn-update" title="Pull latest changes for workshop &amp; data">↻ Update</button>
+          <button class="close-btn" id="btn-restart" title="Restart Web UI process">⟳ Restart</button>
+        </div>
       </div>
       <div class="controls">
         <input id="search-input" type="search" placeholder="Search ID, name, ASIN, MCU, material..." autocomplete="off" />
@@ -647,6 +651,48 @@
 
       render();
     }
+
+    document.getElementById("btn-update").onclick = async () => {
+      const btn = document.getElementById("btn-update");
+      btn.disabled = true;
+      btn.textContent = "↻ Updating...";
+      try {
+        const res = await fetch("/api/update", { method: "POST" });
+        const data = await res.json();
+        const details = (data.results || [])
+          .map((r) => `[${r.repo}] (exit ${r.returncode})\n${r.stdout || r.stderr || "(no output)"}`)
+          .join("\n\n");
+        openDetail(
+          data.ok ? "Repositories Updated" : "Update Failed",
+          "git pull --ff-only",
+          `<pre>${esc(details)}</pre><p class="card-sub">Click <strong>⟳ Restart</strong> if backend scripts changed, or close to refresh.</p>`
+        );
+        await init();
+      } catch (err) {
+        openDetail("Update Error", "git pull", `<pre>${esc(err)}</pre>`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "↻ Update";
+      }
+    };
+
+    document.getElementById("btn-restart").onclick = async () => {
+      const btn = document.getElementById("btn-restart");
+      btn.disabled = true;
+      btn.textContent = "⟳ Restarting...";
+      try {
+        await fetch("/api/restart", { method: "POST" });
+      } catch (_) {}
+      const poll = setInterval(async () => {
+        try {
+          const r = await fetch("/api/inventory", { cache: "no-store" });
+          if (r.ok) {
+            clearInterval(poll);
+            location.reload();
+          }
+        } catch (_) {}
+      }, 500);
+    };
 
     init();
   </script>
