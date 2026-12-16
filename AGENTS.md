@@ -14,6 +14,8 @@ This workspace manages workshop machines, accessories, tooling, and projects in 
 - `data/index.yaml` — Central registry of all assigned reference IDs:
   - **`M-xxx`** — Machines (`data/specs/machines/M-xxx-<slug>.yaml`)
   - **`A-xxx`** — Accessories, build plates, spare hotends, tooling (`data/specs/accessories/<domain>.yaml`)
+  - **`F-xxx`** — Furniture, workbenches, cabinets & fixtures (`data/specs/furniture/<domain>.yaml`)
+  - **`R-xxx`** — Rooms, floorplans, utilities & zones (`data/specs/rooms/R-xxx-<slug>.yaml`)
   - **`P-xxx`** — Projects (`data/projects/P-xxx-<slug>/project.yaml` & `tasks.md`)
   - **`W-xxx`** — Maintenance logs (`data/maintenance/W-xxx-<slug>.md` or inline in machine specs)
 

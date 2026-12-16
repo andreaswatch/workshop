@@ -297,6 +297,8 @@
       <div class="tabs">
         <button class="tab-btn active" data-tab="accessories">Accessories &amp; Parts</button>
         <button class="tab-btn" data-tab="machines">Machines &amp; Server</button>
+        <button class="tab-btn" data-tab="furniture">Furniture</button>
+        <button class="tab-btn" data-tab="rooms">Rooms &amp; Layout</button>
         <button class="tab-btn" data-tab="projects">Projects</button>
       </div>
     </div>
@@ -474,6 +476,85 @@
       }
     }
 
+    function renderFurniture() {
+      const q = searchEl.value.trim().toLowerCase();
+      const items = DATA.furniture || [];
+      const filtered = items.filter((f) => !q || JSON.stringify(f).toLowerCase().includes(q));
+      if (!filtered.length) {
+        contentEl.innerHTML = `<div class="empty">No furniture or fixtures registered yet.</div>`;
+        return;
+      }
+      contentEl.innerHTML = "";
+      for (const f of filtered) {
+        const card = document.createElement("article");
+        card.className = "card";
+        const dims = f.details?.dimensions_mm;
+        const dimStr = dims && dims.width && dims.depth
+          ? `${dims.width} × ${dims.depth}${dims.height ? " × " + dims.height : ""} mm`
+          : "";
+        const wall = f.details?.placement?.wall ? `Wall: ${f.details.placement.wall}` : "";
+        card.innerHTML = `
+          <div class="card-head">
+            <span class="id-badge">${esc(f.id)}</span>
+            <span class="status-badge st-${esc(f.status || "available")}">${esc(f.status || "in_place")}</span>
+          </div>
+          <h3 class="card-title">${esc(f.name)}</h3>
+          <div class="card-sub">${esc(f.category)}</div>
+          <div class="tags">
+            ${dimStr ? `<span class="tag">${esc(dimStr)}</span>` : ""}
+            ${wall ? `<span class="tag">${esc(wall)}</span>` : ""}
+            ${f.room_ref ? `<span class="tag">${esc(f.room_ref)}</span>` : ""}
+          </div>
+        `;
+        card.onclick = () => {
+          const notes = f.details?.notes ? `<p><strong>Notes:</strong> ${esc(f.details.notes)}</p>` : "";
+          openDetail(
+            f.name,
+            `${f.id} · ${f.spec_file || ""}`,
+            `${notes}<pre>${esc(JSON.stringify(f.details, null, 2))}</pre>`
+          );
+        };
+        contentEl.appendChild(card);
+      }
+    }
+
+    function renderRooms() {
+      const rooms = DATA.rooms || [];
+      if (!rooms.length) {
+        contentEl.innerHTML = `<div class="empty">No rooms registered in <code>index.yaml</code> yet.</div>`;
+        return;
+      }
+      contentEl.innerHTML = "";
+      for (const r of rooms) {
+        const card = document.createElement("article");
+        card.className = "card";
+        const d = r.details?.dimensions_mm;
+        const dimStr = d ? `${(d.length / 1000).toFixed(2)} × ${(d.width / 1000).toFixed(2)} m` : "";
+        const areaStr = d ? `${((d.length * d.width) / 1e6).toFixed(1)} m²` : "";
+        card.innerHTML = `
+          <div class="card-head">
+            <span class="id-badge">${esc(r.id)}</span>
+            <span class="status-badge st-${esc(r.status || "operational")}">${esc(r.status || "active")}</span>
+          </div>
+          <h3 class="card-title">${esc(r.name)}</h3>
+          <div class="card-sub">${esc(r.category || "Workshop Space")}</div>
+          <div class="tags">
+            ${dimStr ? `<span class="tag">${esc(dimStr)}</span>` : ""}
+            ${areaStr ? `<span class="tag">${esc(areaStr)}</span>` : ""}
+            <span class="tag">${esc(r.spec_file || "")}</span>
+          </div>
+        `;
+        card.onclick = () => {
+          openDetail(
+            r.name,
+            `${r.id} · ${r.spec_file || ""}`,
+            `<pre>${esc(JSON.stringify(r.details, null, 2))}</pre>`
+          );
+        };
+        contentEl.appendChild(card);
+      }
+    }
+
     function renderProjects() {
       if (!DATA.projects.length) {
         contentEl.innerHTML = `<div class="empty">No projects registered in <code>index.yaml</code> yet.</div>`;
@@ -499,6 +580,8 @@
       if (!DATA) return;
       if (ACTIVE_TAB === "accessories") renderAccessories();
       else if (ACTIVE_TAB === "machines") renderMachines();
+      else if (ACTIVE_TAB === "furniture") renderFurniture();
+      else if (ACTIVE_TAB === "rooms") renderRooms();
       else renderProjects();
     }
 
@@ -509,6 +592,8 @@
       document.getElementById("meta-pills").innerHTML = `
         <span class="pill">${DATA.counts.machines} Machines</span>
         <span class="pill">${DATA.counts.accessories} Accessories</span>
+        <span class="pill">${DATA.counts.furniture || 0} Furniture</span>
+        <span class="pill">${DATA.counts.rooms || 0} Rooms</span>
         <span class="pill">Updated ${esc(DATA.updated_at || "")}</span>
       `;
 

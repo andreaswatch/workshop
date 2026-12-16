@@ -124,6 +124,57 @@ def build_inventory_payload(data_dir: Path) -> dict:
             }
         )
 
+    furniture_details_by_id: dict[str, dict] = {}
+    for furn_file in sorted(glob.glob(str(data_dir / "specs" / "furniture" / "*.yaml"))):
+        furn_path = Path(furn_file)
+        rel_path = str(furn_path.relative_to(data_dir))
+        furn_data = load_yaml_file(furn_path)
+        domain = furn_data.get("domain") or furn_path.stem.replace("-", " ").title()
+        for item in furn_data.get("items", []):
+            if "id" in item:
+                furniture_details_by_id[item["id"]] = {
+                    "domain": domain,
+                    "spec_file": rel_path,
+                    "item": item,
+                }
+
+    furniture: list[dict] = []
+    for entry in index_data.get("furniture", []):
+        fid = entry.get("id")
+        detail_wrap = furniture_details_by_id.get(fid, {})
+        item = detail_wrap.get("item", {})
+        spec_rel = entry.get("spec_file") or detail_wrap.get("spec_file")
+        furniture.append(
+            {
+                "id": fid,
+                "name": entry.get("name") or item.get("name"),
+                "category": entry.get("category") or item.get("category", "Furniture"),
+                "status": entry.get("status") or item.get("status", "in_place"),
+                "room_ref": entry.get("room_ref") or item.get("room_ref"),
+                "spec_file": spec_rel,
+                "details": item,
+            }
+        )
+
+    rooms: list[dict] = []
+    for entry in index_data.get("rooms", []):
+        spec_rel = entry.get("spec_file")
+        spec_data = {}
+        if spec_rel:
+            spec_path = data_dir / spec_rel
+            if spec_path.exists():
+                spec_data = load_yaml_file(spec_path)
+        rooms.append(
+            {
+                "id": entry.get("id"),
+                "name": entry.get("name"),
+                "category": entry.get("category", "Room"),
+                "status": entry.get("status", "active"),
+                "spec_file": spec_rel,
+                "details": spec_data,
+            }
+        )
+
     projects: list[dict] = []
     for entry in index_data.get("projects", []):
         proj_rel = entry.get("spec_file") or entry.get("path")
@@ -142,10 +193,14 @@ def build_inventory_payload(data_dir: Path) -> dict:
         "counts": {
             "machines": len(machines_by_id),
             "accessories": len(accessories),
+            "furniture": len(furniture),
+            "rooms": len(rooms),
             "projects": len(projects),
         },
         "machines": list(machines_by_id.values()),
         "accessories": accessories,
+        "furniture": furniture,
+        "rooms": rooms,
         "projects": projects,
     }
 

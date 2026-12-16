@@ -66,6 +66,8 @@ journalctl --user -u workshop-web.service -f
 | :--- | :--- | :--- |
 | **`M-xxx`** | Machines & technical specifications | `specs/machines/` |
 | **`A-xxx`** | Accessories, build plates, spare hotends, tooling | `specs/accessories/` |
+| **`F-xxx`** | Furniture, workbenches, cabinets & fixtures | `specs/furniture/` |
+| **`R-xxx`** | Rooms, floorplans, utilities & zones | `specs/rooms/` |
 | **`P-xxx`** | Projects (`project.yaml` + `tasks.md`) | `projects/` |
 | **`W-xxx`** | Maintenance logs | `maintenance/` |
 
