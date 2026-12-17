@@ -23,6 +23,8 @@ export interface PluginManifest {
 export interface FsTreeNode {
   name: string;
   path: string;
+  /** Filesystem root this node belongs to: workshop-data ("data") or the Workshop OS repo ("os", paths prefixed with @os/). */
+  root?: "data" | "os";
   type: "file" | "dir";
   ext?: string;
   size?: number;
@@ -32,6 +34,7 @@ export interface FsTreeNode {
 
 export interface FsReadResult {
   path: string;
+  root?: "data" | "os";
   name: string;
   binary: boolean;
   content: string | null;
@@ -83,6 +86,9 @@ export interface AppConfig {
   agents_url: string;
   opencode_url: string;
   data_dir_name: string;
+  /** False when the data dir is the repo root itself (OS tree would duplicate the data tree). */
+  os_available?: boolean;
+  os_root_name?: string;
   solidcraft: {
     available: boolean;
     version: string | null;

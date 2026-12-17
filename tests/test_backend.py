@@ -67,7 +67,7 @@ def test_pwa_manifest_and_icons(tmp_path: Path) -> None:
     assert r_root.status_code == 200
     html = r_root.text
     assert '<meta name="theme-color" content="#0e131b"' in html
-    assert '<meta name="color-scheme" content="dark"' in html
+    assert '<meta name="color-scheme" content="dark light"' in html
     assert 'rel="manifest" href="/api/ui/manifest.webmanifest" crossorigin="use-credentials"' in html
     # Vite's anonymous crossorigin on scripts/stylesheets must remain stripped for HTTP Basic Auth
     assert " crossorigin " not in html
@@ -132,6 +132,85 @@ def test_vfs_rw_etag_and_security(tmp_path: Path) -> None:
     assert client.post("/api/fs/move", json={"src": "notes/test.md", "dst": "notes/moved.md"}).status_code == 200
     assert client.delete("/api/fs/delete", params={"path": "notes/moved.md"}).status_code == 200
     assert client.get("/api/fs/read", params={"path": "notes/moved.md"}).status_code == 404
+
+
+def test_os_root_vfs_rw_and_sandbox(tmp_path: Path) -> None:
+    # Fake Workshop OS repo with the private data dir nested inside it (default ./data layout)
+    repo = tmp_path / "workshop"
+    data_dir = repo / "data"
+    shutil.copytree(EXAMPLE_DATA, data_dir)
+    (repo / "backend").mkdir(parents=True)
+    (repo / "backend" / "app.py").write_text("# fake os file\n", encoding="utf-8")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "guide.md").write_text("# Guide\n", encoding="utf-8")
+
+    app = create_app(data_dir=data_dir, repo_root=repo)
+    client = TestClient(app)
+
+    config = client.get("/api/config").json()
+    assert config["os_available"] is True
+    assert config["os_root_name"] == "workshop"
+
+    # OS tree: wire paths carry the @os prefix, the nested data dir is excluded
+    r_tree = client.get("/api/fs/tree", params={"path": "@os", "depth": 2})
+    assert r_tree.status_code == 200
+    tree = r_tree.json()["tree"]
+    assert tree["path"] == "@os" and tree["root"] == "os"
+    top_names = {c["name"] for c in tree["children"]}
+    assert {"backend", "docs"}.issubset(top_names)
+    assert "data" not in top_names
+
+    r_backend = client.get("/api/fs/tree", params={"path": "@os/backend", "depth": 1})
+    assert r_backend.status_code == 200
+    backend_children = r_backend.json()["tree"]["children"]
+    assert [c["path"] for c in backend_children] == ["@os/backend/app.py"]
+
+    # Read OS file (returns the wire path, so saves round-trip unchanged)
+    r_read = client.get("/api/fs/read", params={"path": "@os/backend/app.py"})
+    assert r_read.status_code == 200
+    assert r_read.json()["path"] == "@os/backend/app.py"
+    assert r_read.json()["root"] == "os"
+    assert r_read.json()["content"] == "# fake os file\n"
+    etag = r_read.json()["etag"]
+
+    # Write + stale-etag conflict + valid update, all inside the fake repo only
+    w1 = client.put("/api/fs/write", json={"path": "@os/backend/new.py", "content": "x = 1\n"})
+    assert w1.status_code == 200 and w1.json()["path"] == "@os/backend/new.py"
+    assert (repo / "backend" / "new.py").read_text(encoding="utf-8") == "x = 1\n"
+    w_conflict = client.put(
+        "/api/fs/write",
+        json={"path": "@os/backend/app.py", "content": "nope\n", "expected_etag": "wrong"},
+    )
+    assert w_conflict.status_code == 409
+    w2 = client.put(
+        "/api/fs/write",
+        json={"path": "@os/backend/app.py", "content": "# updated\n", "expected_etag": etag},
+    )
+    assert w2.status_code == 200
+
+    # mkdir / move within OS root / upload into OS root / delete
+    assert client.post("/api/fs/mkdir", json={"path": "@os/docs/notes"}).status_code == 200
+    assert client.post("/api/fs/move", json={"src": "@os/backend/new.py", "dst": "@os/backend/moved.py"}).status_code == 200
+    assert (repo / "backend" / "moved.py").exists()
+    up = client.post(
+        "/api/fs/upload",
+        data={"dir_path": "@os/docs/notes"},
+        files={"file": ("hello.txt", b"hi\n")},
+    )
+    assert up.status_code == 200 and up.json()["path"] == "@os/docs/notes/hello.txt"
+    assert client.delete("/api/fs/delete", params={"path": "@os/backend/moved.py"}).status_code == 200
+    assert not (repo / "backend" / "moved.py").exists()
+
+    # Sandbox: traversal, .git, forbidden dirs, data subtree via @os, cross-root move, OS root delete
+    assert client.get("/api/fs/read", params={"path": "@os/../secret.txt"}).status_code == 403
+    assert client.get("/api/fs/read", params={"path": "@os/.git/config"}).status_code == 403
+    assert client.get("/api/fs/read", params={"path": "@os/data/index.yaml"}).status_code == 403
+    assert client.put("/api/fs/write", json={"path": "@os/node_modules/evil.js", "content": "x"}).status_code == 403
+    assert client.post("/api/fs/move", json={"src": "@os/docs/guide.md", "dst": "notes/guide.md"}).status_code == 400
+    assert client.delete("/api/fs/delete", params={"path": "@os"}).status_code in (400, 403)
+
+    # Data paths remain unprefixed and unaffected
+    assert client.get("/api/fs/read", params={"path": "index.yaml"}).status_code == 200
 
 
 def test_dropin_plugin_discovery_and_serving(tmp_path: Path) -> None:

@@ -26,8 +26,10 @@ import {
   type EntityKind,
   type ExplorerSelection,
   findTreeNode,
+  fsSegmentLabel,
   isCadPath,
   isMarkdownPath,
+  isOsPath,
   parseMarkdownTasks,
   type Section,
   SECTION_LABELS,
@@ -58,6 +60,7 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params })
   const {
     inventory,
     fsTree,
+    osTree,
     loading,
     error,
     query,
@@ -355,7 +358,12 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params })
 
   const handleDeleteActiveFile = async () => {
     if (!activeFile) return;
-    if (!window.confirm(`Delete '${activeFile.path}' from workshop-data?`)) return;
+    if (
+      !window.confirm(
+        `Delete '${activeFile.path}' from ${isOsPath(activeFile.path) ? "the Workshop OS repository" : "workshop-data"}?`
+      )
+    )
+      return;
     try {
       await hostApi.fs.remove(activeFile.path);
       host.notify(`Deleted ${activeFile.path}`, "warning");
@@ -462,17 +470,22 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params })
         label: selectedEntity ? `${selectedEntity.id} · ${selectedEntity.name}` : selection.id,
       });
     } else if (selection.kind === "dir") {
+      const osDir = isOsPath(selection.path);
       crumbs.push({
-        label: "workshop-data",
-        onClick: selection.path ? () => openSelection({ kind: "dir", path: "" }) : undefined,
+        label: osDir ? "Workshop OS" : "workshop-data",
+        onClick: selection.path
+          ? () => openSelection({ kind: "dir", path: osDir ? "@os" : "" })
+          : undefined,
       });
       const parts = selection.path ? selection.path.split("/") : [];
       let acc = "";
       parts.forEach((p, idx) => {
         acc = acc ? `${acc}/${p}` : p;
         const targetPath = acc;
+        // The leading "@os" segment is already represented by the root crumb above
+        if (osDir && idx === 0) return;
         crumbs.push({
-          label: p,
+          label: fsSegmentLabel(p),
           onClick: idx < parts.length - 1 ? () => openSelection({ kind: "dir", path: targetPath }) : undefined,
         });
       });
@@ -485,7 +498,7 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params })
         if (idx < parts.length - 1) {
           const proj = projectByDir.get(targetPath);
           crumbs.push({
-            label: proj ? proj.id : p,
+            label: proj ? proj.id : fsSegmentLabel(p),
             onClick: () =>
               proj
                 ? openSelection({ kind: "project", projectId: proj.id })
@@ -501,8 +514,10 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params })
 
   const selectedDirNode = useMemo(() => {
     if (selection.kind !== "dir") return null;
-    return findTreeNode(fsTree, selection.path);
-  }, [selection, fsTree]);
+    return isOsPath(selection.path)
+      ? findTreeNode(osTree, selection.path) || findTreeNode(fsTree, selection.path)
+      : findTreeNode(fsTree, selection.path);
+  }, [selection, fsTree, osTree]);
 
   return (
     <div className="plugin-root">

@@ -50,6 +50,8 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
   const {
     inventory,
     fsTree,
+    osTree,
+    osAvailable,
     gitStatus,
     treeMode,
     setTreeMode,
@@ -198,6 +200,8 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
         onChangeTreeMode={setTreeMode}
         inventory={inventory}
         fsTree={fsTree}
+        osTree={osTree}
+        osAvailable={osAvailable}
         selection={activeSelection}
         expandedKeys={expandedKeys}
         onToggleExpand={toggleExpand}

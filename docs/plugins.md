@@ -42,15 +42,19 @@ Drop-in iframe plugins talk to the Workshop Shell using JSON-RPC 2.0 over `windo
 
 | Method (Plugin -> Host) | Parameters | Description |
 | :--- | :--- | :--- |
-| `workshop.fs.tree` | `{ path?, depth? }` | List directory tree inside `workshop-data/` |
-| `workshop.fs.read` | `{ path }` | Read a file (`content`, `etag`, `mime`, `binary`) |
-| `workshop.fs.write` | `{ path, content, expected_etag? }` | Atomically write a file inside `workshop-data/` |
+| `workshop.fs.tree` | `{ path?, depth? }` | List directory tree inside `workshop-data/`, or the Workshop OS repo when `path` starts with `@os/` |
+| `workshop.fs.read` | `{ path }` | Read a file (`content`, `etag`, `mime`, `binary`, `root`) |
+| `workshop.fs.write` | `{ path, content, expected_etag? }` | Atomically write a file inside `workshop-data/` or the Workshop OS repo (`@os/...`) |
 | `workshop.openFile` | `{ path, pluginId? }` | Open a sibling file in its registered plugin |
 | `workshop.openPlugin` | `{ pluginId, params?, position? }` | Open or split another plugin panel |
 | `workshop.notify` | `{ message, level? }` | Show a toast notification |
 | `workshop.setContext` | `{ title?, filePath?, summary? }` | Publish active context to the AI sidebar |
 
 When an agent calls `ui_call_plugin(plugin_id, action, params)`, the shell sends `{ jsonrpc: "2.0", id, method: action, params }` to the iframe and awaits `{ jsonrpc: "2.0", id, result }` (or `error`).
+
+### Workshop OS files (`@os/` prefix)
+
+The `/api/fs/*` endpoints serve two sandboxed roots: unprefixed paths resolve inside `workshop-data/`, while paths prefixed with `@os/` (e.g. `@os/backend/fs_api.py`, tree root `@os`) resolve inside the Workshop OS repository itself with the same read/write/mkdir/move/delete/upload semantics and ETag protection. The explorer exposes this as the third **OS** tree mode next to *Workshop* and *Files*; agents can use e.g. `ui_call_plugin("workshop", "open_file", {"path": "@os/backend/fs_api.py"})` or `reveal_dir` with an `@os/...` path. Moves across the two roots are rejected, `.git`/`.venv`/`node_modules`/`__pycache__`/`.pytest_cache` are forbidden segments, and when the data directory lives inside the repo (default `./data`) it is excluded from the OS root. Git status/diff/commit remain scoped to workshop-data. Note: editing OS files through the browser writes live code — after changing backend or frontend source, rebuild/restart as usual (`/api/restart`, or rebuild `web/dist`).
 
 ## 2. Connecting Agents to Control the Live UI
 

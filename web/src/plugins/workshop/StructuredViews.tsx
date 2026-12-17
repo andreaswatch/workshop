@@ -22,6 +22,7 @@ import {
   type EntityKind,
   type ExplorerSelection,
   isCadPath,
+  stripOsPrefix,
   isImagePath,
   type ParsedTask,
   parseMarkdownTasks,
@@ -795,12 +796,18 @@ interface DirectoryViewProps {
 
 export const DirectoryView: React.FC<DirectoryViewProps> = ({ node, bySpecFile, onSelect, onOpenCad }) => {
   const children = node.children || [];
+  const isOsDir = node.root === "os" || node.path === "@os" || node.path.startsWith("@os/");
+  const dirLabel = isOsDir
+    ? stripOsPrefix(node.path)
+      ? `Workshop OS /${stripOsPrefix(node.path)}`
+      : "Workshop OS"
+    : `/${node.path || "workshop-data"}`;
   return (
     <div className="project-detail">
       <div className="project-section">
         <h3>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <FolderOpen size={14} color="var(--accent)" /> /{node.path || "workshop-data"}
+            <FolderOpen size={14} color="var(--accent)" /> {dirLabel}
           </span>
           <span className="ws-card-sub">{children.length} entries</span>
         </h3>

@@ -44,6 +44,7 @@ journalctl --user -u workshop-web.service -f
 ```
 
 3. **Plugins, File System Access & Agent Sidebar Control:** See [docs/plugins.md](./docs/plugins.md) for drop-in plugin manifests (`plugins/` or `data/plugins/`) and registering `scripts/workshop_mcp.py` so both `agy --hub` and OpenCode can drive the live Web UI and SolidCraft 3D viewport. See [docs/remote-access.md](./docs/remote-access.md) for HTTPS behind Nginx Proxy Manager.
+4. **Workshop OS files in the explorer:** The Workshop sidebar has a third tree mode, **OS**, next to *Workshop* and *Files*. It browses the Workshop Web OS repository itself (`backend/`, `web/`, `scripts/`, `docs/`, ...) with full read/write access (create, upload, move, delete) in the same editor. OS paths use the `@os/` wire prefix (e.g. `@os/backend/fs_api.py`) on the `/api/fs/*` endpoints; unprefixed paths still mean workshop-data. `.git`, `.venv`, `node_modules`, `__pycache__`, and `.pytest_cache` are blocked, and when `data/` lives inside the repo it is excluded from the OS tree (use the *Files* mode for it).
 
 ## Agent Sidebars
 

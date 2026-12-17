@@ -2,8 +2,26 @@ import type { FsTreeNode, InventoryPayload } from "../../sdk/types";
 
 export type Section = "projects" | "machines" | "accessories" | "furniture" | "rooms";
 export type EntityKind = "machine" | "accessory" | "furniture" | "room";
-export type TreeMode = "workshop" | "files";
+export type TreeMode = "workshop" | "files" | "os";
 export type ViewMode = "view" | "item-yaml" | "source";
+
+/** Wire prefix selecting the Workshop OS repository root instead of workshop-data. */
+export const OS_PREFIX = "@os";
+
+export function isOsPath(path: string): boolean {
+  const cleaned = (path || "").replace(/^\/+/, "");
+  return cleaned === OS_PREFIX || cleaned.startsWith(`${OS_PREFIX}/`);
+}
+
+export function stripOsPrefix(path: string): string {
+  const cleaned = (path || "").replace(/^\/+/, "");
+  return isOsPath(cleaned) ? cleaned.slice(OS_PREFIX.length).replace(/^\/+/, "") : cleaned;
+}
+
+/** Short human label for one path segment in breadcrumbs (the @os segment reads "Workshop OS"). */
+export function fsSegmentLabel(segment: string): string {
+  return segment === OS_PREFIX ? "Workshop OS" : segment;
+}
 
 export type ExplorerSelection =
   | { kind: "section"; section: Section }
@@ -66,6 +84,7 @@ export function defaultTitleForSelection(
       return ent?.name ? `${sel.id} · ${ent.name}` : sel.id;
     }
     case "dir":
+      if (sel.path === OS_PREFIX) return "Workshop OS";
       return sel.path ? sel.path.split("/").pop() || sel.path : "workshop-data";
     case "file":
       return sel.path.split("/").pop() || sel.path;

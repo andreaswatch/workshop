@@ -49,11 +49,13 @@ def create_app(
     solidcraft_explicit: str | None = None,
     agents_url: str = "",
     opencode_url: str = "",
+    repo_root: Path | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Workshop Web OS", version="2.0.0")
     hub = BridgeHub()
 
     app.state.data_dir = data_dir
+    app.state.repo_root = (repo_root or REPO_ROOT).resolve()
     app.state.solidcraft_explicit = solidcraft_explicit
     app.state.agents_url = agents_url
     app.state.opencode_url = opencode_url
@@ -61,6 +63,9 @@ def create_app(
 
     def get_data_dir() -> Path:
         return app.state.data_dir
+
+    def get_repo_root() -> Path:
+        return app.state.repo_root
 
     async def on_fs_change(payload: dict[str, Any]) -> None:
         await hub.broadcast("fs_changed", payload)
@@ -77,7 +82,7 @@ def create_app(
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
-    app.include_router(create_fs_router(get_data_dir, on_fs_change=on_fs_change))
+    app.include_router(create_fs_router(get_data_dir, on_fs_change=on_fs_change, get_repo_root=get_repo_root))
     app.include_router(create_plugins_router(get_data_dir))
     app.include_router(create_bridge_router(hub))
     app.include_router(create_voice_router(get_data_dir))
@@ -86,11 +91,15 @@ def create_app(
     def api_config() -> dict:
         sc_dir = resolve_solidcraft_dir(app.state.solidcraft_explicit)
         sc_info = get_solidcraft_info(sc_dir)
+        repo = get_repo_root()
         return {
             "version": "2.0.0",
             "agents_url": app.state.agents_url,
             "opencode_url": app.state.opencode_url,
             "data_dir_name": get_data_dir().name,
+            # The OS tree duplicates the data tree when both roots coincide; hide it then.
+            "os_available": bool(repo.exists() and get_data_dir().resolve() != repo),
+            "os_root_name": repo.name,
             "solidcraft": sc_info,
         }
 

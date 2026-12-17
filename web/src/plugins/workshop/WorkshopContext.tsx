@@ -7,6 +7,7 @@ import {
   defaultTitleForSelection,
   type EntityKind,
   type ExplorerSelection,
+  isOsPath,
   panelIdForSelection,
   parentDirOf,
   type ParsedTask,
@@ -35,6 +36,10 @@ export interface ActivePanelSummary {
 interface WorkshopContextValue {
   inventory: InventoryPayload | null;
   fsTree: FsTreeNode | null;
+  /** Tree of the Workshop OS repository root (wire paths prefixed with @os/). */
+  osTree: FsTreeNode | null;
+  /** False when data dir == repo root (OS tree would duplicate the data tree). */
+  osAvailable: boolean;
   gitStatus: GitStatusResult | null;
   loading: boolean;
   error: string | null;
@@ -114,6 +119,8 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
 }) => {
   const [inventory, setInventory] = useState<InventoryPayload | null>(null);
   const [fsTree, setFsTree] = useState<FsTreeNode | null>(null);
+  const [osTree, setOsTree] = useState<FsTreeNode | null>(null);
+  const [osAvailable, setOsAvailable] = useState(true);
   const [gitStatus, setGitStatus] = useState<GitStatusResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -121,7 +128,18 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
   const [treeMode, setTreeMode] = useState<TreeMode>("workshop");
   const [query, setQuery] = useState("");
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(
-    () => new Set(["sec:projects", "sec:machines", "sec:accessories", "fs:projects", "fs:specs"])
+    () =>
+      new Set([
+        "sec:projects",
+        "sec:machines",
+        "sec:accessories",
+        "fs:projects",
+        "fs:specs",
+        "fs:@os/backend",
+        "fs:@os/web",
+        "fs:@os/scripts",
+        "fs:@os/docs",
+      ])
   );
   const [lastSelection, setLastSelection] = useState<ExplorerSelection>({
     kind: "section",
@@ -175,13 +193,17 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
   const loadAll = useCallback(async () => {
     setError(null);
     try {
-      const [inv, tree, gs] = await Promise.all([
+      const [inv, tree, ost, gs, cfg] = await Promise.all([
         hostApi.fetchInventory(),
         hostApi.fs.tree("", 7),
+        hostApi.fs.tree("@os", 7).catch(() => null),
         hostApi.fs.gitStatus().catch(() => null),
+        hostApi.fetchConfig().catch(() => null),
       ]);
       setInventory(inv);
       setFsTree(tree);
+      setOsTree(ost);
+      if (cfg) setOsAvailable(cfg.os_available !== false);
       if (gs) setGitStatus(gs);
     } catch (err: any) {
       setError(err?.message || "Failed to load workshop data");
@@ -417,7 +439,7 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
       if (proj) {
         openSelection({ kind: "project", projectId: proj.id });
       } else {
-        setTreeMode("files");
+        setTreeMode(isOsPath(dir) ? "os" : "files");
         openSelection({ kind: "dir", path: dir });
       }
     },
@@ -512,7 +534,7 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
         }
         case "reveal_dir": {
           const dir = String(actionParams.path || "").replace(/^\/+|\/+$/g, "");
-          setTreeMode("files");
+          setTreeMode(isOsPath(dir) ? "os" : "files");
           openSelection({ kind: "dir", path: dir });
           return { ok: true, dir };
         }
@@ -546,11 +568,15 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
   // File management actions
   const createFile = useCallback(async () => {
     const base = targetDir ? `${targetDir}/` : "";
-    const rel = window.prompt("New file path (relative to workshop-data):", `${base}notes.md`);
+    const rel = window.prompt(
+      "New file path (relative to workshop-data, or @os/ for Workshop OS files):",
+      `${base}notes.md`
+    );
     if (!rel) return;
     try {
       await hostApi.fs.write(rel, "");
       await loadAll();
+      if (isOsPath(rel)) setTreeMode("os");
       openFilePath(rel, true);
       host.notify(`Created ${rel}`, "success");
     } catch (err: any) {
@@ -565,7 +591,7 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
     try {
       await hostApi.fs.mkdir(rel);
       await loadAll();
-      setTreeMode("files");
+      setTreeMode(isOsPath(rel) ? "os" : "files");
       openSelection({ kind: "dir", path: rel });
       host.notify(`Created folder ${rel}`, "success");
     } catch (err: any) {
@@ -635,6 +661,8 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
     () => ({
       inventory,
       fsTree,
+      osTree,
+      osAvailable,
       gitStatus,
       loading,
       error,
@@ -668,6 +696,8 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
     [
       inventory,
       fsTree,
+      osTree,
+      osAvailable,
       gitStatus,
       loading,
       error,

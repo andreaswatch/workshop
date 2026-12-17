@@ -34,7 +34,7 @@ BUILTIN_PLUGINS: list[dict[str, Any]] = [
             {"name": "filter", "description": "Filter accessories by status or domain"},
             {"name": "open_item", "description": "Open item detail view by ID (e.g. M-001, A-020, F-001, R-001, P-004)"},
             {"name": "open_project", "description": "Focus a specific project by ID (e.g. P-004)"},
-            {"name": "open_file", "description": "Open a file path in the unified explorer/editor"},
+            {"name": "open_file", "description": "Open a file path in the unified explorer/editor (prefix @os/ for Workshop OS repo files, e.g. @os/backend/fs_api.py)"},
             {"name": "save_file", "description": "Save the currently edited file or YAML item"},
             {"name": "reload_file", "description": "Reload active file from disk"},
             {"name": "reveal_dir", "description": "Expand and focus a directory in the explorer tree"},

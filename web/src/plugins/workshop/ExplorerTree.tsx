@@ -16,6 +16,7 @@ import {
   Image as ImageIcon,
   Layers,
   ListTree,
+  Monitor,
   Package,
   Wrench,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import {
   isImagePath,
   isMarkdownPath,
   isYamlPath,
+  OS_PREFIX,
   parentDirOf,
   type Section,
   SECTION_DEFAULT_DIRS,
@@ -40,6 +42,8 @@ interface ExplorerTreeProps {
   onChangeTreeMode: (mode: TreeMode) => void;
   inventory: InventoryPayload | null;
   fsTree: FsTreeNode | null;
+  osTree?: FsTreeNode | null;
+  osAvailable?: boolean;
   selection: ExplorerSelection;
   expandedKeys: Set<string>;
   onToggleExpand: (key: string) => void;
@@ -115,6 +119,8 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
   onChangeTreeMode,
   inventory,
   fsTree,
+  osTree = null,
+  osAvailable = true,
   selection,
   expandedKeys,
   onToggleExpand,
@@ -202,9 +208,10 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
         : { kind: "dir", path: node.path };
       const selected = isSelectionMatch(selection, dirTarget);
 
-      if (node.path === "") {
+      // Synthetic roots (data "" and OS "@os") render their children without a row of their own
+      if (node.path === "" || node.path === OS_PREFIX) {
         return (
-          <div key="__fs_root">
+          <div key={`__fs_root_${node.path || "data"}`}>
             {(node.children || []).map((child) => renderFsNode(child, 0))}
           </div>
         );
@@ -375,7 +382,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
 
   return (
     <div className="files-tree-pane" aria-label="Workshop Explorer">
-      {/* Mode switcher: Workshop (semantic + sub-YAML) vs Files (raw FS + sub-YAML) */}
+      {/* Mode switcher: Workshop (semantic + sub-YAML) vs Files (raw data FS) vs OS (Workshop OS repo FS) */}
       <div className="tree-mode-bar">
         <div className="segmented-control" role="tablist" aria-label="Explorer tree mode">
           <button
@@ -398,12 +405,31 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
             <FolderTree size={12} />
             <span>Files</span>
           </button>
+          {osAvailable && (
+            <button
+              id="tree-mode-os"
+              role="tab"
+              aria-selected={treeMode === "os"}
+              className={`segmented-btn ${treeMode === "os" ? "active" : ""}`}
+              title="Workshop OS repository files (backend, web, scripts, docs, ...)"
+              onClick={() => onChangeTreeMode("os")}
+            >
+              <Monitor size={12} />
+              <span>OS</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Tree Content */}
       <div className="files-tree-scroll">
-        {treeMode === "files" ? (
+        {treeMode === "os" ? (
+          osTree ? (
+            renderFsNode(osTree)
+          ) : (
+            <div className="empty-state">Loading Workshop OS files...</div>
+          )
+        ) : treeMode === "files" ? (
           fsTree ? (
             renderFsNode(fsTree)
           ) : (
