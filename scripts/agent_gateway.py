@@ -14,11 +14,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import http.client
+import json
 import os
 import re
 import subprocess
 import sys
 import threading
+import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -27,6 +30,8 @@ import agent_jobs  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HUB_TOKEN: str | None = None
+HUB_SESSION: str | None = None
+_HUB_SESSION_FOR: str | None = None
 
 
 def resolve_data_dir(explicit: str | None = None) -> Path:
@@ -69,6 +74,55 @@ def start_hub(hub_port: int) -> subprocess.Popen:
 
     threading.Thread(target=pump, daemon=True).start()
     return proc
+
+
+def get_hub_session(hub_port: int) -> str | None:
+    global HUB_SESSION, _HUB_SESSION_FOR
+    tok = HUB_TOKEN
+    if not tok:
+        return None
+    if HUB_SESSION and _HUB_SESSION_FOR == tok:
+        return HUB_SESSION
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{hub_port}/auth",
+            method="POST",
+            data=json.dumps({"bootstrapToken": tok}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": f"http://localhost:{hub_port}"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            sess = json.loads(resp.read().decode("utf-8")).get("sessionToken")
+            if sess:
+                HUB_SESSION = sess
+                _HUB_SESSION_FOR = tok
+                return sess
+    except Exception:
+        pass
+    return None
+
+
+STATIC_EXTS = (".js", ".css", ".wasm", ".png", ".svg", ".ico", ".otf", ".ttf", ".woff", ".woff2", ".json", ".webmanifest", ".map")
+
+
+def fetch_hub_html(hub_port: int, target: str) -> tuple[int, str, list[tuple[str, str]], bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", hub_port, timeout=15)
+    try:
+        conn.request("GET", target, headers={"Host": f"localhost:{hub_port}", "Connection": "close"})
+        resp = conn.getresponse()
+        body = resp.read()
+        ctype = resp.getheader("Content-Type", "")
+        if "text/html" in ctype.lower():
+            sess = get_hub_session(hub_port)
+            if sess:
+                body = body.replace(b'"csrfToken":""', f'"csrfToken":"{sess}"'.encode("utf-8"), 1)
+        hdrs = [
+            (k, v)
+            for k, v in resp.getheaders()
+            if k.lower() not in ("transfer-encoding", "content-length", "connection", "content-security-policy", "cross-origin-resource-policy")
+        ]
+        return resp.status, resp.reason, hdrs, body
+    finally:
+        conn.close()
 
 
 def session_cookie(data_dir: Path) -> str:
@@ -187,12 +241,28 @@ def make_handler(data_dir: Path, hub_port: int, webui_port: int, no_auth: bool, 
 
         to_webui = is_webui_request(target, hd, webui_port)
         upstream_port = webui_port if to_webui else hub_port
+        upgrade = "upgrade" in hd.get("connection", "").lower()
+
+        if not to_webui and not upgrade and method == "GET":
+            req_path = target.partition("?")[0].lower()
+            if not req_path.endswith(STATIC_EXTS):
+                try:
+                    st, reason, hdrs, body = await asyncio.to_thread(fetch_hub_html, hub_port, target)
+                except OSError:
+                    return await respond(cw, "502 Bad Gateway", b"Upstream not reachable", "text/plain")
+                host = hd.get("host", "localhost").rsplit(":", 1)[0]
+                allow_csp = f"frame-ancestors 'self' http://{host}:* https://{host}:* {extra_ancestors}".strip()
+                extra = tuple(f"{k}: {v}" for k, v in hdrs if k.lower() != "content-type") + (
+                    f"Content-Security-Policy: {allow_csp}",
+                    "Cross-Origin-Resource-Policy: same-origin",
+                )
+                ctype = next((v for k, v in hdrs if k.lower() == "content-type"), "text/html; charset=utf-8")
+                return await respond(cw, f"{st} {reason}", body, ctype=ctype, extra=extra)
+
         try:
             ur, uw = await asyncio.open_connection("127.0.0.1", upstream_port)
         except OSError:
             return await respond(cw, "502 Bad Gateway", b"Upstream not reachable", "text/plain")
-
-        upgrade = "upgrade" in hd.get("connection", "").lower()
         out = [lines[0]]
         for k, v in headers:
             kl = k.strip().lower()
