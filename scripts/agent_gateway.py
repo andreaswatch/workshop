@@ -4,9 +4,10 @@
 Starts `agy --hub` and `opencode serve` on loopback ports (never exposed directly) and
 serves them on <host>:<port> and <host>:<opencode-port>. When --webui-port is set
 (default: 8090), top-level `/` and `/api/*` requests on <port> are forwarded to the local
-Workshop Inventory Web UI so the UI and Antigravity share a single hostname and a single
-reverse-proxy Basic Auth login (e.g. Nginx Proxy Manager). OpenCode uses a separate public
-listener because its web app uses absolute /api and /asset paths.
+Workshop Inventory Web UI so the UI and both agents share a single hostname and a single
+reverse-proxy Basic Auth login (e.g. Nginx Proxy Manager). OpenCode is available on the same
+origin under `/__opencode/`; the optional <opencode-port> listener is kept for dedicated
+OpenCode hosting.
 
 Pure stdlib: an HTTP-aware async TCP proxy supporting streaming RPCs and WebSockets.
 """
@@ -27,7 +28,7 @@ import sys
 import threading
 import urllib.request
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_jobs  # noqa: E402
@@ -104,6 +105,7 @@ def start_opencode(port: int, password: str) -> subprocess.Popen:
         raise FileNotFoundError("opencode binary not found")
     env = dict(os.environ)
     env["OPENCODE_SERVER_PASSWORD"] = password
+    env["OPENCODE_SERVER_USERNAME"] = "opencode"
     env["OPENCODE_PASSWORD"] = password
     proc = subprocess.Popen(
         [binary, "serve", "--hostname", "127.0.0.1", "--port", str(port)],
@@ -145,6 +147,66 @@ def get_hub_session(hub_port: int) -> str | None:
 
 
 STATIC_EXTS = (".js", ".css", ".wasm", ".png", ".svg", ".ico", ".otf", ".ttf", ".woff", ".woff2", ".json", ".webmanifest", ".map")
+OPENCODE_PREFIX = "/__opencode"
+
+OPENCODE_INJECT = b"""<script>(function(){
+var of=window.fetch;window.fetch=function(a,b){b=b||{};try{var h=new Headers(b.headers||(a&&a.headers)||{});h.set('X-Workshop-Agent','opencode');if(a instanceof Request){a=new Request(a,{headers:h});}else{b.headers=h;}}catch(e){}return of.call(this,a,b);};
+if(window.EventSource){var OE=window.EventSource;window.EventSource=class extends OE{constructor(u,o){try{u=new URL(u,location.href);u.searchParams.set('__oc','1');}catch(e){}super(u.toString(),o);}};}
+if(window.WebSocket){var OW=window.WebSocket;window.WebSocket=class extends OW{constructor(u,p){try{u=new URL(u,location.href);u.searchParams.set('__oc','1');}catch(e){}super(u.toString(),p);}};}
+})();</script>"""
+
+
+def is_opencode_request(target: str, hd: dict[str, str]) -> bool:
+    """Detect OpenCode UI traffic on the shared gateway port."""
+    path, _, query = target.partition("?")
+    if path == OPENCODE_PREFIX or path.startswith(OPENCODE_PREFIX + "/"):
+        return True
+    if parse_qs(query).get("__oc") == ["1"]:
+        return True
+    if hd.get("x-workshop-agent", "").lower() == "opencode":
+        return True
+    referer = hd.get("referer", "")
+    if referer:
+        try:
+            ref_path = urlsplit(referer).path
+        except ValueError:
+            ref_path = ""
+        if ref_path == OPENCODE_PREFIX or ref_path.startswith(OPENCODE_PREFIX + "/"):
+            return True
+    return False
+
+
+def fetch_html(port: int, target: str, auth_header: str = "") -> tuple[int, str, list[tuple[str, str]], bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+    try:
+        headers = {"Host": f"localhost:{port}", "Connection": "close"}
+        if auth_header:
+            headers["Authorization"] = auth_header
+        conn.request("GET", target, headers=headers)
+        resp = conn.getresponse()
+        body = resp.read()
+        hdrs = [
+            (k, v)
+            for k, v in resp.getheaders()
+            if k.lower() not in ("transfer-encoding", "content-length", "connection", "content-security-policy", "cross-origin-resource-policy")
+        ]
+        return resp.status, resp.reason, hdrs, body
+    finally:
+        conn.close()
+
+
+def strip_opencode_prefix(target: str) -> str:
+    path, sep, query = target.partition("?")
+    if path == OPENCODE_PREFIX:
+        path = "/"
+    elif path.startswith(OPENCODE_PREFIX + "/"):
+        path = path[len(OPENCODE_PREFIX):]
+    return path + (sep + query if sep else "")
+
+
+def frame_csp(hd: dict[str, str], extra_ancestors: str) -> str:
+    host = hd.get("host", "localhost").rsplit(":", 1)[0]
+    return f"frame-ancestors 'self' http://{host}:* https://{host}:* {extra_ancestors}".strip()
 
 
 def fetch_hub_html(hub_port: int, target: str) -> tuple[int, str, list[tuple[str, str]], bytes]:
@@ -239,6 +301,70 @@ def is_webui_request(target: str, hd: dict[str, str], webui_port: int) -> bool:
     return False
 
 
+async def proxy_to_opencode(
+    cr: asyncio.StreamReader,
+    cw: asyncio.StreamWriter,
+    lines: list[str],
+    headers: list[tuple[str, str]],
+    hd: dict[str, str],
+    target: str,
+    port: int,
+    password: str,
+    extra_ancestors: str,
+    inject_html: bool = False,
+):
+    method, _, version = lines[0].split(" ", 2)
+    upgrade = "upgrade" in hd.get("connection", "").lower()
+    path = target.partition("?")[0]
+    routed_target = strip_opencode_prefix(target) if path.startswith(OPENCODE_PREFIX) else target
+    routed_line = f"{method} {routed_target} {version}"
+    auth_header = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode("ascii")
+    allow_csp = None if upgrade else frame_csp(hd, extra_ancestors)
+
+    if inject_html and not upgrade and method == "GET":
+        try:
+            st, reason, hdrs, body = await asyncio.to_thread(fetch_html, port, routed_target, auth_header)
+        except OSError:
+            return await respond(cw, "502 Bad Gateway", b"Upstream not reachable", "text/plain")
+        ctype = next((v for k, v in hdrs if k.lower() == "content-type"), "text/html; charset=utf-8")
+        if "text/html" in ctype.lower():
+            if b"<head>" in body:
+                body = body.replace(b"<head>", b"<head>" + OPENCODE_INJECT, 1)
+            else:
+                body = OPENCODE_INJECT + body
+        extra = tuple(f"{k}: {v}" for k, v in hdrs if k.lower() != "content-type") + (
+            f"Content-Security-Policy: {allow_csp}",
+            "Cross-Origin-Resource-Policy: same-origin",
+        )
+        return await respond(cw, f"{st} {reason}", body, ctype=ctype, extra=extra)
+
+    try:
+        ur, uw = await asyncio.open_connection("127.0.0.1", port)
+    except OSError:
+        return await respond(cw, "502 Bad Gateway", b"Upstream not reachable", "text/plain")
+
+    out = [routed_line]
+    for k, v in headers:
+        kl = k.strip().lower()
+        if kl in ("host", "origin", "connection", "keep-alive", "proxy-connection", "authorization"):
+            continue
+        out.append(f"{k.strip()}: {v.strip()}")
+    out.append(f"Host: localhost:{port}")
+    out.append(f"Authorization: {auth_header}")
+    out.append("Connection: " + ("Upgrade" if upgrade else "close"))
+    uw.write(("\r\n".join(out) + "\r\n\r\n").encode("latin-1"))
+    await uw.drain()
+
+    if upgrade:
+        await asyncio.gather(pipe_req(cr, uw), pipe_resp(ur, cw, uw, None))
+        return
+
+    req_task = asyncio.create_task(pipe_req(cr, uw))
+    resp_task = asyncio.create_task(pipe_resp(ur, cw, uw, allow_csp))
+    await resp_task
+    req_task.cancel()
+
+
 def make_opencode_handler(
     data_dir: Path,
     opencode_port: int,
@@ -247,8 +373,6 @@ def make_opencode_handler(
     password: str,
 ):
     """Proxy the public OpenCode listener to the loopback `opencode serve` upstream."""
-    auth_header = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode("ascii")
-
     async def handle(cr: asyncio.StreamReader, cw: asyncio.StreamWriter):
         try:
             raw = await asyncio.wait_for(cr.readuntil(b"\r\n\r\n"), 30)
@@ -289,42 +413,22 @@ def make_opencode_handler(
         if target.startswith("/__health"):
             return await respond(cw, "200 OK", b"opencode gateway ok", "text/plain")
 
-        try:
-            ur, uw = await asyncio.open_connection("127.0.0.1", opencode_port)
-        except OSError:
-            return await respond(cw, "502 Bad Gateway", b"Upstream not reachable", "text/plain")
-
-        upgrade = "upgrade" in hd.get("connection", "").lower()
-        out = [lines[0]]
-        for k, v in headers:
-            kl = k.strip().lower()
-            if kl in ("host", "origin", "connection", "keep-alive", "proxy-connection", "authorization"):
-                continue
-            out.append(f"{k.strip()}: {v.strip()}")
-        out.append(f"Host: localhost:{opencode_port}")
-        out.append(f"Authorization: {auth_header}")
-        out.append("Connection: " + ("Upgrade" if upgrade else "close"))
-        uw.write(("\r\n".join(out) + "\r\n\r\n").encode("latin-1"))
-        await uw.drain()
-
-        allow_csp = None
-        if not upgrade:
-            host = hd.get("host", "localhost").rsplit(":", 1)[0]
-            allow_csp = f"frame-ancestors 'self' http://{host}:* https://{host}:* {extra_ancestors}".strip()
-
-        if upgrade:
-            await asyncio.gather(pipe_req(cr, uw), pipe_resp(ur, cw, uw, None))
-            return
-
-        req_task = asyncio.create_task(pipe_req(cr, uw))
-        resp_task = asyncio.create_task(pipe_resp(ur, cw, uw, allow_csp))
-        await resp_task
-        req_task.cancel()
+        await proxy_to_opencode(
+            cr, cw, lines, headers, hd, target, opencode_port, password, extra_ancestors
+        )
 
     return handle
 
 
-def make_handler(data_dir: Path, hub_port: int, webui_port: int, no_auth: bool, extra_ancestors: str):
+def make_handler(
+    data_dir: Path,
+    hub_port: int,
+    webui_port: int,
+    no_auth: bool,
+    extra_ancestors: str,
+    opencode_port: int = 0,
+    opencode_password: str = "",
+):
     async def handle(cr: asyncio.StreamReader, cw: asyncio.StreamWriter):
         try:
             raw = await asyncio.wait_for(cr.readuntil(b"\r\n\r\n"), 30)
@@ -361,6 +465,14 @@ def make_handler(data_dir: Path, hub_port: int, webui_port: int, no_auth: bool, 
             if method == "GET" and "upgrade" not in hd:
                 return await respond(cw, "200 OK", (LOGIN_HTML % "").encode())
             return await respond(cw, "401 Unauthorized", b"unauthorized", "text/plain")
+
+        to_opencode = bool(opencode_port) and is_opencode_request(target, hd)
+        if to_opencode:
+            await proxy_to_opencode(
+                cr, cw, lines, headers, hd, target, opencode_port, opencode_password,
+                extra_ancestors, inject_html=True,
+            )
+            return
 
         if target.startswith("/__open"):
             if not HUB_TOKEN:
@@ -439,7 +551,11 @@ async def amain(args):
               "(bind to 127.0.0.1/bridge or firewall this port).", flush=True)
 
     server = await asyncio.start_server(
-        make_handler(data_dir, args.hub_port, args.webui_port, args.no_auth, args.frame_ancestors),
+        make_handler(
+            data_dir, args.hub_port, args.webui_port, args.no_auth, args.frame_ancestors,
+            opencode_port=args.opencode_upstream_port if opencode_proc is not None else 0,
+            opencode_password=OPENCODE_PASSWORD or "",
+        ),
         args.host, args.port)
     print(f"Agent gateway on http://{args.host}:{args.port} -> hub 127.0.0.1:{args.hub_port}, "
           f"webui 127.0.0.1:{args.webui_port}", flush=True)

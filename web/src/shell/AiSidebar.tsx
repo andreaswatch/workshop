@@ -89,7 +89,9 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
     if (agentId === "opencode") {
       let base = opencodeBaseUrl.trim();
       if (!base) {
-        base = `${location.protocol}//${location.hostname}:4402/`;
+        base = directBackendPort()
+          ? `${location.protocol}//${location.hostname}:4401/__opencode/`
+          : `${location.origin}/__opencode/`;
       }
       return base.replace(/\/?$/, "/");
     }

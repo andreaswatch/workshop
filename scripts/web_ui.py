@@ -163,7 +163,7 @@ def main() -> None:
     parser.add_argument(
         "--opencode-url",
         default="",
-        help="Public URL of the OpenCode agent gateway (default: same host, port 4402)",
+        help="Public URL of the OpenCode UI (default: same origin, /__opencode/)",
     )
     parser.add_argument(
         "--set-agent-password",

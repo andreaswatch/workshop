@@ -47,16 +47,18 @@ journalctl --user -u workshop-web.service -f
 
 ## Agent Sidebars
 
-The agent gateway starts both agents on loopback and exposes separate public listeners:
+The agent gateway starts both agents on loopback and serves them through the same public
+listener (and therefore the same HTTPS origin behind a reverse proxy):
 
-| Sidebar | Public listener default | Upstream |
+| Sidebar | Gateway path | Upstream |
 | :--- | :--- | :--- |
-| Antigravity (`agy --hub`) | `4401` | `127.0.0.1:4400` |
-| OpenCode (`opencode serve`) | `4402` | `127.0.0.1:4499` |
+| Antigravity (`agy --hub`) | `/__open` → `/?hostTheme=dark` | `127.0.0.1:4400` |
+| OpenCode (`opencode serve`) | `/__opencode/` | `127.0.0.1:4499` |
 
-Both sidebars dock independently on the left or right, or open as mobile drawers. Point the
-Web UI at non-default public URLs with `--agents-url` and `--opencode-url`. Use
-`--no-opencode` on the gateway to disable the OpenCode listener.
+Both sidebars dock independently on the left or right, or open as mobile drawers. An optional
+dedicated OpenCode listener on port `4402` remains available via `--opencode-port`; point the
+Web UI at it with `--opencode-url` if you prefer a separate host. Use `--no-opencode` on the
+gateway to disable OpenCode entirely.
 
 ## Layout & Reference IDs (inside `data/`)
 
