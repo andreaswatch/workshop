@@ -62,14 +62,13 @@ def create_app(
         await hub.broadcast("fs_changed", payload)
 
     @app.middleware("http")
-    async def isolation_headers(request: Request, call_next):
+    async def cache_headers(request: Request, call_next):
         response = await call_next(request)
         path = request.url.path
-        # Enable SharedArrayBuffer for same-origin SolidCraft WASM embeds while
-        # keeping same-origin agy --hub iframe and credentialless assets working.
-        if path in ("/", "/index.html") or path.startswith("/ui/") or path.startswith("/api/ui/"):
-            response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
-            response.headers.setdefault("Cross-Origin-Embedder-Policy", "credentialless")
+        # Do not set Cross-Origin-Embedder-Policy on the top-level shell: Firefox blocks
+        # child iframes (such as agy --hub or custom plugins) with NS_ERROR_DOM_COEP_FAILED
+        # unless every nested iframe also sets COEP, and SolidCraft Web uses a standard
+        # dedicated worker without SharedArrayBuffer (standalone /solidcraft/ keeps COOP/COEP).
         if path.startswith("/api/") and not path.startswith("/api/ui/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response

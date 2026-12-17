@@ -29,8 +29,7 @@ def test_inventory_and_isolation_headers(tmp_path: Path) -> None:
 
     r_root = client.get("/")
     assert r_root.status_code == 200
-    assert r_root.headers.get("cross-origin-opener-policy") == "same-origin"
-    assert r_root.headers.get("cross-origin-embedder-policy") == "credentialless"
+    assert "cross-origin-embedder-policy" not in r_root.headers
 
     r_inv = client.get("/api/inventory")
     assert r_inv.status_code == 200
