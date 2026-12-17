@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Gateway for the Workshop Web UI + official Antigravity web UI (`agy --hub`).
+"""Gateway for the Workshop Web UI, Antigravity (`agy --hub`) and OpenCode web UI.
 
-Starts `agy --hub` on 127.0.0.1:<hub-port> (never exposed directly) and serves it on
-<host>:<port>. When --webui-port is set (default: 8090), top-level `/` and `/api/*`
-requests are forwarded to the local Workshop Inventory Web UI so both UIs can share a
-single hostname and a single reverse-proxy Basic Auth login (e.g. Nginx Proxy Manager).
+Starts `agy --hub` and `opencode serve` on loopback ports (never exposed directly) and
+serves them on <host>:<port> and <host>:<opencode-port>. When --webui-port is set
+(default: 8090), top-level `/` and `/api/*` requests on <port> are forwarded to the local
+Workshop Inventory Web UI so the UI and Antigravity share a single hostname and a single
+reverse-proxy Basic Auth login (e.g. Nginx Proxy Manager). OpenCode uses a separate public
+listener because its web app uses absolute /api and /asset paths.
 
 Pure stdlib: an HTTP-aware async TCP proxy supporting streaming RPCs and WebSockets.
 """
@@ -13,11 +15,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import hashlib
 import http.client
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -32,6 +36,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 HUB_TOKEN: str | None = None
 HUB_SESSION: str | None = None
 _HUB_SESSION_FOR: str | None = None
+OPENCODE_PASSWORD: str | None = None
 
 
 def resolve_data_dir(explicit: str | None = None) -> Path:
@@ -71,6 +76,44 @@ def start_hub(hub_port: int) -> subprocess.Popen:
             if m:
                 HUB_TOKEN = m.group(1)
             print("[hub]", line.rstrip(), flush=True)
+
+    threading.Thread(target=pump, daemon=True).start()
+    return proc
+
+
+def opencode_password(data_dir: Path) -> str:
+    """Derive a stable OpenCode server password from the stored agent password hash."""
+    f = agent_jobs.runs_dir(data_dir) / ".password"
+    if f.exists():
+        pw_hash = f.read_text().strip()
+        return hashlib.sha256(("oc:" + pw_hash).encode()).hexdigest()
+    return os.urandom(32).hex()
+
+
+def resolve_opencode_bin() -> str | None:
+    found = shutil.which("opencode")
+    if found:
+        return found
+    local = Path.home() / ".opencode" / "bin" / "opencode"
+    return str(local) if local.is_file() and os.access(local, os.X_OK) else None
+
+
+def start_opencode(port: int, password: str) -> subprocess.Popen:
+    binary = resolve_opencode_bin()
+    if not binary:
+        raise FileNotFoundError("opencode binary not found")
+    env = dict(os.environ)
+    env["OPENCODE_SERVER_PASSWORD"] = password
+    env["OPENCODE_PASSWORD"] = password
+    proc = subprocess.Popen(
+        [binary, "serve", "--hostname", "127.0.0.1", "--port", str(port)],
+        cwd=REPO_ROOT, env=env,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+
+    def pump() -> None:
+        for line in proc.stdout:  # type: ignore[union-attr]
+            print("[opencode]", line.rstrip(), flush=True)
 
     threading.Thread(target=pump, daemon=True).start()
     return proc
@@ -196,6 +239,91 @@ def is_webui_request(target: str, hd: dict[str, str], webui_port: int) -> bool:
     return False
 
 
+def make_opencode_handler(
+    data_dir: Path,
+    opencode_port: int,
+    no_auth: bool,
+    extra_ancestors: str,
+    password: str,
+):
+    """Proxy the public OpenCode listener to the loopback `opencode serve` upstream."""
+    auth_header = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode("ascii")
+
+    async def handle(cr: asyncio.StreamReader, cw: asyncio.StreamWriter):
+        try:
+            raw = await asyncio.wait_for(cr.readuntil(b"\r\n\r\n"), 30)
+        except Exception:
+            cw.close()
+            return
+        lines = raw.decode("latin-1").split("\r\n")[:-2]
+        if not lines or len(lines[0].split(" ", 2)) < 3:
+            cw.close()
+            return
+        method, target, _ = lines[0].split(" ", 2)
+        headers = [tuple(l.split(":", 1)) for l in lines[1:] if ":" in l]
+        hd = {k.strip().lower(): v.strip() for k, v in headers}
+
+        if not no_auth and not agent_jobs.has_password(data_dir):
+            return await respond(cw, "503 Service Unavailable",
+                                 b"No agent password set. Run: python3 scripts/web_ui.py --set-agent-password",
+                                 "text/plain")
+        cookie_ok = no_auth or f"agyhub={session_cookie(data_dir)}" in hd.get("cookie", "")
+
+        if not no_auth and target.startswith("/__login") and method == "POST":
+            n = int(hd.get("content-length", "0"))
+            body = (await cr.readexactly(n)).decode() if n else ""
+            pw = parse_qs(body).get("password", [""])[0]
+            if agent_jobs.check_password(data_dir, pw):
+                return await respond(cw, "303 See Other", b"", extra=(
+                    f"Set-Cookie: agyhub={session_cookie(data_dir)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+                    + ("; Secure" if hd.get("x-forwarded-proto") == "https" else ""),
+                    "Location: /"))
+            await asyncio.sleep(1)
+            return await respond(cw, "401 Unauthorized", (LOGIN_HTML % '<p class=e>Wrong password</p>').encode())
+
+        if not cookie_ok:
+            if method == "GET" and "upgrade" not in hd:
+                return await respond(cw, "200 OK", (LOGIN_HTML % "").encode())
+            return await respond(cw, "401 Unauthorized", b"unauthorized", "text/plain")
+
+        if target.startswith("/__health"):
+            return await respond(cw, "200 OK", b"opencode gateway ok", "text/plain")
+
+        try:
+            ur, uw = await asyncio.open_connection("127.0.0.1", opencode_port)
+        except OSError:
+            return await respond(cw, "502 Bad Gateway", b"Upstream not reachable", "text/plain")
+
+        upgrade = "upgrade" in hd.get("connection", "").lower()
+        out = [lines[0]]
+        for k, v in headers:
+            kl = k.strip().lower()
+            if kl in ("host", "origin", "connection", "keep-alive", "proxy-connection", "authorization"):
+                continue
+            out.append(f"{k.strip()}: {v.strip()}")
+        out.append(f"Host: localhost:{opencode_port}")
+        out.append(f"Authorization: {auth_header}")
+        out.append("Connection: " + ("Upgrade" if upgrade else "close"))
+        uw.write(("\r\n".join(out) + "\r\n\r\n").encode("latin-1"))
+        await uw.drain()
+
+        allow_csp = None
+        if not upgrade:
+            host = hd.get("host", "localhost").rsplit(":", 1)[0]
+            allow_csp = f"frame-ancestors 'self' http://{host}:* https://{host}:* {extra_ancestors}".strip()
+
+        if upgrade:
+            await asyncio.gather(pipe_req(cr, uw), pipe_resp(ur, cw, uw, None))
+            return
+
+        req_task = asyncio.create_task(pipe_req(cr, uw))
+        resp_task = asyncio.create_task(pipe_resp(ur, cw, uw, allow_csp))
+        await resp_task
+        req_task.cancel()
+
+    return handle
+
+
 def make_handler(data_dir: Path, hub_port: int, webui_port: int, no_auth: bool, extra_ancestors: str):
     async def handle(cr: asyncio.StreamReader, cw: asyncio.StreamWriter):
         try:
@@ -294,20 +422,53 @@ def make_handler(data_dir: Path, hub_port: int, webui_port: int, no_auth: bool, 
 
 
 async def amain(args):
+    global OPENCODE_PASSWORD
     data_dir = resolve_data_dir(args.data_dir)
-    proc = start_hub(args.hub_port)
+    hub_proc = start_hub(args.hub_port)
+    opencode_proc = None
+    opencode_server = None
+    if not args.no_opencode:
+        OPENCODE_PASSWORD = opencode_password(data_dir)
+        try:
+            opencode_proc = start_opencode(args.opencode_upstream_port, OPENCODE_PASSWORD)
+        except FileNotFoundError:
+            print("WARNING: 'opencode' binary not found in PATH; OpenCode sidebar disabled.", flush=True)
+
     if args.no_auth:
         print("WARNING: --no-auth: authentication is expected from the reverse proxy in front "
               "(bind to 127.0.0.1/bridge or firewall this port).", flush=True)
+
     server = await asyncio.start_server(
         make_handler(data_dir, args.hub_port, args.webui_port, args.no_auth, args.frame_ancestors),
         args.host, args.port)
     print(f"Agent gateway on http://{args.host}:{args.port} -> hub 127.0.0.1:{args.hub_port}, "
           f"webui 127.0.0.1:{args.webui_port}", flush=True)
+
+    if opencode_proc is not None:
+        opencode_server = await asyncio.start_server(
+            make_opencode_handler(data_dir, args.opencode_upstream_port, args.no_auth,
+                                  args.frame_ancestors, OPENCODE_PASSWORD or ""),
+            args.host, args.opencode_port)
+        print(f"OpenCode gateway on http://{args.host}:{args.opencode_port} -> "
+              f"opencode 127.0.0.1:{args.opencode_upstream_port}", flush=True)
+
     async with server:
-        while proc.poll() is None:
-            await asyncio.sleep(2)
-    sys.exit(f"hub exited with {proc.returncode}")
+        if opencode_server is not None:
+            async with opencode_server:
+                while hub_proc.poll() is None or (opencode_proc and opencode_proc.poll() is None):
+                    await asyncio.sleep(2)
+        else:
+            while hub_proc.poll() is None:
+                await asyncio.sleep(2)
+
+    if opencode_proc is not None and opencode_proc.poll() is None:
+        opencode_proc.terminate()
+    if hub_proc.poll() is None:
+        hub_proc.terminate()
+    if hub_proc.returncode not in (0, None):
+        sys.exit(f"hub exited with {hub_proc.returncode}")
+    if opencode_proc is not None and opencode_proc.returncode not in (0, None):
+        sys.exit(f"opencode exited with {opencode_proc.returncode}")
 
 
 def main():
@@ -317,6 +478,12 @@ def main():
     ap.add_argument("--hub-port", type=int, default=4400)
     ap.add_argument("--webui-port", type=int, default=8090,
                     help="Local Workshop Web UI port for unified single-domain hosting (0 to disable)")
+    ap.add_argument("--opencode-port", type=int, default=4402,
+                    help="Public listener port for the OpenCode web UI")
+    ap.add_argument("--opencode-upstream-port", type=int, default=4499,
+                    help="Loopback port used by `opencode serve` (never exposed directly)")
+    ap.add_argument("--no-opencode", action="store_true",
+                    help="Do not start or proxy the OpenCode web UI")
     ap.add_argument("--data-dir", default=None)
     ap.add_argument("--no-auth", action="store_true",
                     help="Skip the built-in password; rely on a reverse proxy (e.g. Nginx Proxy Manager)")

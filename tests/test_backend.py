@@ -22,6 +22,20 @@ def _copy_example_data(tmp_path: Path) -> Path:
     return dest
 
 
+def test_agent_urls_in_config(tmp_path: Path) -> None:
+    data_dir = _copy_example_data(tmp_path)
+    app = create_app(
+        data_dir=data_dir,
+        agents_url="https://workshop.example.com",
+        opencode_url="https://opencode.example.com/",
+    )
+    client = TestClient(app)
+
+    config = client.get("/api/config").json()
+    assert config["agents_url"] == "https://workshop.example.com"
+    assert config["opencode_url"] == "https://opencode.example.com/"
+
+
 def test_inventory_and_isolation_headers(tmp_path: Path) -> None:
     data_dir = _copy_example_data(tmp_path)
     app = create_app(data_dir=data_dir)

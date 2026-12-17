@@ -1,12 +1,12 @@
 # Workshop Spec System & Web OS
 
-Text-based, version-controllable management for **machines**, **accessories / tooling**, **rooms / furniture**, and **projects** in an OpenSpec-inspired YAML layout — paired with a modular **Workshop Web OS** (Desktop Dockview splits + Mobile layout, persistent Antigravity `agy --hub` AI sidebar, plugin architecture, sandboxed Read/Write VFS, SolidCraft 3D CAD embed, and live MCP-to-Browser control).
+Text-based, version-controllable management for **machines**, **accessories / tooling**, **rooms / furniture**, and **projects** in an OpenSpec-inspired YAML layout — paired with a modular **Workshop Web OS** (Desktop Dockview splits + Mobile layout, persistent Antigravity `agy --hub` and OpenCode AI sidebars, plugin architecture, sandboxed Read/Write VFS, SolidCraft 3D CAD embed, and live MCP-to-Browser control).
 
 ## Two-Repository Architecture
 
 Tooling and personal workshop data are cleanly separated into two Git repositories:
 
-- **Public repository (this repo):** FastAPI backend (`backend/`), prebuilt React/Dockview frontend (`web/dist/`), MCP UI bridge (`scripts/workshop_mcp.py`), agent gateway (`scripts/agent_gateway.py`), systemd installer, AI instructions (`AGENTS.md`, `GEMINI.md`), plugin docs (`docs/plugins.md`), and schema examples (`examples/data/`).
+- **Public repository (this repo):** FastAPI backend (`backend/`), prebuilt React/Dockview frontend (`web/dist/`), MCP UI bridge (`scripts/workshop_mcp.py`), agent gateway for Antigravity and OpenCode (`scripts/agent_gateway.py`), systemd installer, AI instructions (`AGENTS.md`, `GEMINI.md`), plugin docs (`docs/plugins.md`), and schema examples (`examples/data/`).
 - **Private data repository (`data/`, gitignored here):** Your personal `index.yaml`, `specs/`, `projects/`, and private `plugins/`.
 
 ```text
@@ -43,7 +43,20 @@ systemctl --user status workshop-web.service
 journalctl --user -u workshop-web.service -f
 ```
 
-3. **Plugins, File System Access & Antigravity Sidebar Control:** See [docs/plugins.md](./docs/plugins.md) for drop-in plugin manifests (`plugins/` or `data/plugins/`) and registering `scripts/workshop_mcp.py` so `agy --hub` can drive the live Web UI and SolidCraft 3D viewport. See [docs/remote-access.md](./docs/remote-access.md) for single-domain HTTPS behind Nginx Proxy Manager.
+3. **Plugins, File System Access & Agent Sidebar Control:** See [docs/plugins.md](./docs/plugins.md) for drop-in plugin manifests (`plugins/` or `data/plugins/`) and registering `scripts/workshop_mcp.py` so both `agy --hub` and OpenCode can drive the live Web UI and SolidCraft 3D viewport. See [docs/remote-access.md](./docs/remote-access.md) for HTTPS behind Nginx Proxy Manager.
+
+## Agent Sidebars
+
+The agent gateway starts both agents on loopback and exposes separate public listeners:
+
+| Sidebar | Public listener default | Upstream |
+| :--- | :--- | :--- |
+| Antigravity (`agy --hub`) | `4401` | `127.0.0.1:4400` |
+| OpenCode (`opencode serve`) | `4402` | `127.0.0.1:4499` |
+
+Both sidebars dock independently on the left or right, or open as mobile drawers. Point the
+Web UI at non-default public URLs with `--agents-url` and `--opencode-url`. Use
+`--no-opencode` on the gateway to disable the OpenCode listener.
 
 ## Layout & Reference IDs (inside `data/`)
 

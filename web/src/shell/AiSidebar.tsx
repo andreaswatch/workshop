@@ -7,14 +7,19 @@ import {
   PanelLeftClose,
   PanelRightClose,
   RefreshCw,
+  Terminal,
   X,
 } from "lucide-react";
 import { SidebarDockTabs } from "./SidebarChrome";
 import type { SidebarId, SidebarSide } from "./sidebarLayout";
 import type { BridgeStatus } from "./useBridge";
 
-interface AiSidebarProps {
+export type AgentSidebarId = "ai" | "opencode";
+
+interface AgentSidebarProps {
+  agentId: AgentSidebarId;
   agentsBaseUrl: string;
+  opencodeBaseUrl: string;
   isMobile: boolean;
   open: boolean;
   width: number;
@@ -32,13 +37,40 @@ interface AiSidebarProps {
   onOpenContextMenu?: (id: SidebarId, e: React.MouseEvent) => void;
 }
 
-export const AiSidebar: React.FC<AiSidebarProps> = ({
+const SIDE_BAR_TEXT: Record<AgentSidebarId, { title: string; shortTitle: string; frameTitle: string; reload: string; openTab: string; drag: string; aria: string }> = {
+  ai: {
+    title: "Antigravity",
+    shortTitle: "Antigravity",
+    frameTitle: "Antigravity Agent Hub",
+    reload: "Reload Antigravity Hub",
+    openTab: "Open Antigravity in new tab",
+    drag: "Drag to swap or move Antigravity sidebar to the other side (right-click for options)",
+    aria: "Antigravity AI Sidebar",
+  },
+  opencode: {
+    title: "OpenCode",
+    shortTitle: "OpenCode",
+    frameTitle: "OpenCode Agent Web UI",
+    reload: "Reload OpenCode Web UI",
+    openTab: "Open OpenCode in new tab",
+    drag: "Drag to swap or move OpenCode sidebar to the other side (right-click for options)",
+    aria: "OpenCode AI Sidebar",
+  },
+};
+
+function directBackendPort(): boolean {
+  return location.port === "8090" || location.port === "8080" || location.port === "5173";
+}
+
+export const AgentSidebar: React.FC<AgentSidebarProps> = ({
+  agentId,
   agentsBaseUrl,
+  opencodeBaseUrl,
   isMobile,
   open,
   width,
   side = "right",
-  dockPeers = ["ai"],
+  dockPeers = [agentId],
   hasOppositeSidebar = true,
   draggingResizer = false,
   bridgeStatus,
@@ -51,28 +83,37 @@ export const AiSidebar: React.FC<AiSidebarProps> = ({
   onOpenContextMenu,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const text = SIDE_BAR_TEXT[agentId];
 
-  const hubUrl = useMemo(() => {
+  const iframeUrl = useMemo(() => {
+    if (agentId === "opencode") {
+      let base = opencodeBaseUrl.trim();
+      if (!base) {
+        base = `${location.protocol}//${location.hostname}:4402/`;
+      }
+      return base.replace(/\/?$/, "/");
+    }
     let base = (agentsBaseUrl || "").trim();
     if (!base) {
       // When served behind agent_gateway.py on a single HTTPS domain (e.g. NPM),
       // prefer same-origin /__open; otherwise fall back to :4401 on LAN.
-      const isDirectBackendPort = location.port === "8090" || location.port === "8080" || location.port === "5173";
-      base = isDirectBackendPort
+      base = directBackendPort()
         ? `${location.protocol}//${location.hostname}:4401/`
         : `${location.origin}/`;
     }
     return base.replace(/\/?$/, "/") + "__open";
-  }, [agentsBaseUrl]);
+  }, [agentId, agentsBaseUrl, opencodeBaseUrl]);
 
   const oppositeSide = side === "left" ? "right" : "left";
   const cls = isMobile
     ? `ws-ai-sidebar mobile-drawer ${open ? "open" : ""}`
     : `ws-ai-sidebar ws-sidebar side-${side} ${open ? "" : "collapsed-desktop"} ${draggingResizer ? "no-transition" : ""}`;
 
+  const Icon = agentId === "opencode" ? Terminal : Bot;
+
   return (
     <aside
-      id="ai-sidebar"
+      id={agentId === "opencode" ? "opencode-sidebar" : "ai-sidebar"}
       className={cls}
       style={
         isMobile
@@ -82,13 +123,13 @@ export const AiSidebar: React.FC<AiSidebarProps> = ({
               order: side === "left" ? 10 : 30,
             }
       }
-      aria-label="Antigravity AI Sidebar"
+      aria-label={text.aria}
     >
       {!isMobile && onSelectDockTab && onStartDrag && onOpenContextMenu && (
         <SidebarDockTabs
           side={side}
           peers={dockPeers}
-          activeId="ai"
+          activeId={agentId}
           onSelect={onSelectDockTab}
           onStartDrag={onStartDrag}
           onOpenContextMenu={onOpenContextMenu}
@@ -97,20 +138,20 @@ export const AiSidebar: React.FC<AiSidebarProps> = ({
 
       <div
         className="ws-ai-header"
-        onContextMenu={!isMobile && onOpenContextMenu ? (e) => onOpenContextMenu("ai", e) : undefined}
+        onContextMenu={!isMobile && onOpenContextMenu ? (e) => onOpenContextMenu(agentId, e) : undefined}
       >
         <div
           className={`ws-ai-title ${!isMobile ? "ws-sidebar-drag-handle" : ""}`}
-          title={!isMobile ? "Drag to swap or move Antigravity sidebar to the other side (right-click for options)" : undefined}
-          onPointerDown={!isMobile && onStartDrag ? (e) => onStartDrag("ai", e) : undefined}
+          title={!isMobile ? text.drag : undefined}
+          onPointerDown={!isMobile && onStartDrag ? (e) => onStartDrag(agentId, e) : undefined}
         >
           {!isMobile && <GripVertical size={13} className="ws-drag-grip" />}
           <span
             className={`ws-dot ${bridgeStatus === "online" ? "online" : bridgeStatus === "connecting" ? "connecting" : ""}`}
             title={`MCP Control Bridge: ${bridgeStatus}`}
           />
-          <Bot size={15} />
-          <span>Antigravity</span>
+          <Icon size={15} />
+          <span>{text.title}</span>
           {activeContextLabel && (
             <span className="ws-ai-context" title={`Active UI context: ${activeContextLabel}`}>
               {activeContextLabel}
@@ -120,30 +161,30 @@ export const AiSidebar: React.FC<AiSidebarProps> = ({
         <div className="plugin-toolbar-group" style={{ flexWrap: "nowrap", gap: 2 }}>
           <button
             className="btn btn-ghost btn-icon"
-            title="Reload Antigravity Hub"
+            title={text.reload}
             onClick={() => {
-              if (iframeRef.current) iframeRef.current.src = hubUrl;
+              if (iframeRef.current) iframeRef.current.src = iframeUrl;
             }}
           >
             <RefreshCw size={14} />
           </button>
           <a
             className="btn btn-ghost btn-icon"
-            href={hubUrl}
+            href={iframeUrl}
             target="_blank"
             rel="noopener noreferrer"
-            title="Open Antigravity in new tab"
+            title={text.openTab}
           >
             <ExternalLink size={14} />
           </a>
           {!isMobile && (onSwapWithOpposite || onMoveToOpposite) && (
             <button
-              id="btn-move-ai-sidebar"
+              id={agentId === "opencode" ? "btn-move-opencode-sidebar" : "btn-move-ai-sidebar"}
               className="btn btn-ghost btn-icon"
               title={
                 hasOppositeSidebar
                   ? `Swap with ${oppositeSide} sidebar (Shift+click to dock together on ${oppositeSide})`
-                  : `Move Antigravity sidebar to ${oppositeSide}`
+                  : `Move ${text.shortTitle} sidebar to ${oppositeSide}`
               }
               onClick={(e) => {
                 if (e.shiftKey && onMoveToOpposite) {
@@ -159,7 +200,7 @@ export const AiSidebar: React.FC<AiSidebarProps> = ({
             </button>
           )}
           <button
-            id="btn-close-ai-sidebar"
+            id={agentId === "opencode" ? "btn-close-opencode-sidebar" : "btn-close-ai-sidebar"}
             className="btn btn-ghost btn-icon"
             title={isMobile ? "Back to workspace" : "Collapse sidebar"}
             onClick={onClose}
@@ -172,9 +213,9 @@ export const AiSidebar: React.FC<AiSidebarProps> = ({
       <div className="ws-ai-frame-wrap">
         <iframe
           ref={iframeRef}
-          src={hubUrl}
+          src={iframeUrl}
           className="ws-ai-iframe"
-          title="Antigravity Agent Hub"
+          title={text.frameTitle}
           allow="clipboard-read; clipboard-write; microphone"
         />
       </div>

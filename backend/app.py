@@ -47,6 +47,7 @@ def create_app(
     data_dir: Path,
     solidcraft_explicit: str | None = None,
     agents_url: str = "",
+    opencode_url: str = "",
 ) -> FastAPI:
     app = FastAPI(title="Workshop Web OS", version="2.0.0")
     hub = BridgeHub()
@@ -54,6 +55,7 @@ def create_app(
     app.state.data_dir = data_dir
     app.state.solidcraft_explicit = solidcraft_explicit
     app.state.agents_url = agents_url
+    app.state.opencode_url = opencode_url
     app.state.bridge_hub = hub
 
     def get_data_dir() -> Path:
@@ -85,6 +87,7 @@ def create_app(
         return {
             "version": "2.0.0",
             "agents_url": app.state.agents_url,
+            "opencode_url": app.state.opencode_url,
             "data_dir_name": get_data_dir().name,
             "solidcraft": sc_info,
         }

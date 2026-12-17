@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MCP server allowing Antigravity (agy --hub) to inspect and control the live Workshop Web OS UI.
+"""MCP server allowing Antigravity or OpenCode to inspect and control the live Workshop Web OS UI.
 
 Connects over loopback HTTP to the local Workshop Web UI backend (default http://127.0.0.1:8090)
 and exposes tools to inspect open panels, switch plugins, open files from workshop-data,
@@ -202,7 +202,7 @@ def solidcraft_call(
 
 @mcp.tool()
 def ui_swap_sidebars(client_id: str | None = None) -> dict[str, Any]:
-    """Swap the left and right sidebar docks (e.g. Workshop Explorer <-> Antigravity) in the live UI."""
+    """Swap the left and right sidebar docks (e.g. Workshop Explorer <-> Antigravity/OpenCode) in the live UI."""
     return _bridge_call("ui.swap_sidebars", {}, client_id=client_id)
 
 
@@ -216,7 +216,7 @@ def ui_move_sidebar(
     """Move a sidebar to the left or right dock.
 
     Args:
-        sidebar_id: 'explorer' (Workshop) or 'ai' (Antigravity).
+        sidebar_id: 'explorer' (Workshop), 'ai' (Antigravity), or 'opencode' (OpenCode).
         side: 'left' or 'right'.
         swap: If true, swap with the sidebar on the opposite side instead of docking together as tabs.
         client_id: Optional target browser client_id.

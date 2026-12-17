@@ -7,6 +7,7 @@ import {
   PanelRight,
   PanelRightClose,
   RotateCcw,
+  Terminal,
   Wrench,
 } from "lucide-react";
 import {
@@ -43,6 +44,7 @@ export const SidebarIcon: React.FC<{ id: SidebarId; size?: number; color?: strin
   color,
 }) => {
   if (id === "explorer") return <Wrench size={size} color={color} />;
+  if (id === "opencode") return <Terminal size={size} color={color} />;
   return <Bot size={size} color={color} />;
 };
 

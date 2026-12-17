@@ -158,7 +158,12 @@ def main() -> None:
     parser.add_argument(
         "--agents-url",
         default="",
-        help="Public URL of the agent gateway (default: same host, port 4401)",
+        help="Public URL of the Antigravity agent gateway (default: same host, port 4401)",
+    )
+    parser.add_argument(
+        "--opencode-url",
+        default="",
+        help="Public URL of the OpenCode agent gateway (default: same host, port 4402)",
     )
     parser.add_argument(
         "--set-agent-password",
@@ -195,6 +200,7 @@ def main() -> None:
         data_dir=data_dir,
         solidcraft_explicit=args.solidcraft_dir,
         agents_url=args.agents_url,
+        opencode_url=args.opencode_url,
     )
 
     lan_ip = get_lan_ip()

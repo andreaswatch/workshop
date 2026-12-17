@@ -81,6 +81,7 @@ export interface CadFilesPayload {
 export interface AppConfig {
   version: string;
   agents_url: string;
+  opencode_url: string;
   data_dir_name: string;
   solidcraft: {
     available: boolean;

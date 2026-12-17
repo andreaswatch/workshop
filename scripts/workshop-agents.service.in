@@ -1,11 +1,11 @@
 [Unit]
-Description=Workshop Agent Gateway (password-protected agy --hub web UI)
+Description=Workshop Agent Gateway (Antigravity and OpenCode web UIs)
 After=network-online.target
 
 [Service]
 Type=simple
 WorkingDirectory={{REPO_ROOT}}
-Environment=PATH={{HOME}}/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH={{HOME}}/.opencode/bin:{{HOME}}/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart={{PYTHON_BIN}} {{REPO_ROOT}}/scripts/agent_gateway.py --host 0.0.0.0 --port 4401 --hub-port 4400 --data-dir {{REPO_ROOT}}/data
 Restart=on-failure
 RestartSec=3

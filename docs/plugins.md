@@ -1,6 +1,6 @@
 # Workshop Web OS Plugin & MCP Bridge Guide
 
-Workshop Web OS v2 separates the **Workspace Shell** (Desktop Dockview layout, Mobile single-view navigation, persistent `agy --hub` AI sidebar, sandboxed Virtual File System, and live MCP Control Bridge) from individual **Plugins**.
+Workshop Web OS v2 separates the **Workspace Shell** (Desktop Dockview layout, Mobile single-view navigation, persistent Antigravity and OpenCode AI sidebars, sandboxed Virtual File System, and live MCP Control Bridge) from individual **Plugins**.
 
 Even the core views (`workshop`, `files`, `solidcraft`) are structured as plugins.
 
@@ -48,9 +48,11 @@ Drop-in iframe plugins talk to the Workshop Shell using JSON-RPC 2.0 over `windo
 | `workshop.notify` | `{ message, level? }` | Show a toast notification |
 | `workshop.setContext` | `{ title?, filePath?, summary? }` | Publish active context to the AI sidebar |
 
-When Antigravity calls `ui_call_plugin(plugin_id, action, params)`, the shell sends `{ jsonrpc: "2.0", id, method: action, params }` to the iframe and awaits `{ jsonrpc: "2.0", id, result }` (or `error`).
+When an agent calls `ui_call_plugin(plugin_id, action, params)`, the shell sends `{ jsonrpc: "2.0", id, method: action, params }` to the iframe and awaits `{ jsonrpc: "2.0", id, result }` (or `error`).
 
-## 2. Connecting Antigravity (`agy --hub`) to Control the Live UI
+## 2. Connecting Agents to Control the Live UI
+
+### Antigravity (`agy --hub`)
 
 Register `scripts/workshop_mcp.py` in `~/.gemini/config/mcp_config.json` on the host running `agy --hub`:
 
@@ -63,6 +65,23 @@ Register `scripts/workshop_mcp.py` in `~/.gemini/config/mcp_config.json` on the 
       "env": {
         "WORKSHOP_UI_URL": "http://127.0.0.1:8090"
       }
+    }
+  }
+}
+```
+
+### OpenCode
+
+Add the same MCP server to `~/.config/opencode/opencode.jsonc`:
+
+```jsonc
+{
+  "mcp": {
+    "workshop-ui": {
+      "type": "local",
+      "command": ["/path/to/workshop/.venv/bin/python", "/path/to/workshop/scripts/workshop_mcp.py"],
+      "environment": { "WORKSHOP_UI_URL": "http://127.0.0.1:8090" },
+      "enabled": true
     }
   }
 }
@@ -83,4 +102,4 @@ The built-in `solidcraft` plugin embeds `/solidcraft/index.html` same-origin so 
 
 ## 4. Freely Swappable Sidebars
 
-The Workshop Explorer and Antigravity sidebars can each dock on the **left or right**. Drag a sidebar header onto the drop zone of the opposite side to swap or dock together (tabs), click the swap icon in its header (Shift+click docks together), right-click a header for a placement menu, or use the swap button in the activity rail. Layout and widths persist in `localStorage` (`workshop_sidebar_layout_v1`). Sidebars are never unmounted when moved, so the Antigravity iframe keeps its session. MCP: `ui_swap_sidebars()` and `ui_move_sidebar(sidebar_id, side, swap?)`.
+The Workshop Explorer, Antigravity and OpenCode sidebars can each dock on the **left or right**. Drag a sidebar header onto the drop zone of the opposite side to swap or dock together (tabs), click the swap icon in its header (Shift+click docks together), right-click a header for a placement menu, or use the buttons in the activity rail. Layout and widths persist in `localStorage` (`workshop_sidebar_layout_v1`). Sidebars are never unmounted when moved, so both agent iframes keep their sessions. MCP: `ui_swap_sidebars()` and `ui_move_sidebar(sidebar_id, side, swap?)`, where `sidebar_id` is `explorer`, `ai`, or `opencode`.

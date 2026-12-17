@@ -1,4 +1,4 @@
-export type SidebarId = "explorer" | "ai";
+export type SidebarId = "explorer" | "ai" | "opencode";
 export type SidebarSide = "left" | "right";
 
 export interface SidebarDefinition {
@@ -33,11 +33,22 @@ export const SIDEBAR_DEFINITIONS: readonly SidebarDefinition[] = [
     minWidth: 280,
     maxWidth: 760,
   },
+  {
+    id: "opencode",
+    title: "OpenCode AI",
+    shortTitle: "OpenCode",
+    icon: "terminal",
+    defaultSide: "right",
+    defaultWidth: 420,
+    minWidth: 280,
+    maxWidth: 760,
+  },
 ] as const;
 
 export const SIDEBAR_BY_ID: Record<SidebarId, SidebarDefinition> = {
   explorer: SIDEBAR_DEFINITIONS[0],
   ai: SIDEBAR_DEFINITIONS[1],
+  opencode: SIDEBAR_DEFINITIONS[2],
 };
 
 export interface SidebarLayoutState {
@@ -53,6 +64,7 @@ export interface SidebarLayoutState {
 const STORAGE_KEY = "workshop_sidebar_layout_v1";
 const LEGACY_EXPLORER_WIDTH_KEY = "workshop_explorer_width";
 const LEGACY_AI_WIDTH_KEY = "workshop_ai_width";
+const LEGACY_OPENCODE_WIDTH_KEY = "workshop_opencode_width";
 
 const VALID_IDS = new Set<string>(SIDEBAR_DEFINITIONS.map((d) => d.id));
 
@@ -69,18 +81,21 @@ export function clampSidebarWidth(id: SidebarId, width: number): number {
 export function createDefaultSidebarLayout(viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280): SidebarLayoutState {
   let explorerWidth = SIDEBAR_BY_ID.explorer.defaultWidth;
   let aiWidth = SIDEBAR_BY_ID.ai.defaultWidth;
+  let opencodeWidth = SIDEBAR_BY_ID.opencode.defaultWidth;
   try {
     const savedExplorer = Number(localStorage.getItem(LEGACY_EXPLORER_WIDTH_KEY));
     if (savedExplorer) explorerWidth = clampSidebarWidth("explorer", savedExplorer);
     const savedAi = Number(localStorage.getItem(LEGACY_AI_WIDTH_KEY));
     if (savedAi) aiWidth = clampSidebarWidth("ai", savedAi);
+    const savedOpencode = Number(localStorage.getItem(LEGACY_OPENCODE_WIDTH_KEY));
+    if (savedOpencode) opencodeWidth = clampSidebarWidth("opencode", savedOpencode);
   } catch {
     // ignore storage errors
   }
 
   return {
     left: ["explorer"],
-    right: ["ai"],
+    right: ["ai", "opencode"],
     activeLeft: "explorer",
     activeRight: "ai",
     leftOpen: viewportWidth >= 768,
@@ -88,6 +103,7 @@ export function createDefaultSidebarLayout(viewportWidth = typeof window !== "un
     widths: {
       explorer: explorerWidth,
       ai: aiWidth,
+      opencode: opencodeWidth,
     },
   };
 }
@@ -131,6 +147,7 @@ function normalizeLayout(raw: Partial<SidebarLayoutState> | null | undefined): S
   const widths: Record<SidebarId, number> = {
     explorer: clampSidebarWidth("explorer", Number(rawWidths.explorer ?? fallback.widths.explorer)),
     ai: clampSidebarWidth("ai", Number(rawWidths.ai ?? fallback.widths.ai)),
+    opencode: clampSidebarWidth("opencode", Number(rawWidths.opencode ?? fallback.widths.opencode)),
   };
 
   return {
@@ -159,6 +176,7 @@ export function saveSidebarLayout(layout: SidebarLayoutState): void {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(layout));
     localStorage.setItem(LEGACY_EXPLORER_WIDTH_KEY, String(layout.widths.explorer));
     localStorage.setItem(LEGACY_AI_WIDTH_KEY, String(layout.widths.ai));
+    localStorage.setItem(LEGACY_OPENCODE_WIDTH_KEY, String(layout.widths.opencode));
   } catch {
     // ignore storage errors
   }

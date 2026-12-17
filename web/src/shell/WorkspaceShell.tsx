@@ -17,6 +17,7 @@ import {
   Puzzle,
   RefreshCw,
   RotateCcw,
+  Terminal,
   Wrench,
   X,
 } from "lucide-react";
@@ -28,7 +29,7 @@ import { WorkshopProvider } from "../plugins/workshop/WorkshopContext";
 import { WorkshopSidebar } from "../plugins/workshop/WorkshopSidebar";
 import { panelIdForSelection, type ExplorerSelection } from "../plugins/workshop/types";
 import { SolidCraftPlugin } from "../plugins/solidcraft/SolidCraftPlugin";
-import { AiSidebar } from "./AiSidebar";
+import { AgentSidebar } from "./AiSidebar";
 import { PluginIcon } from "./PluginIcon";
 import {
   SidebarContextMenu,
@@ -241,6 +242,7 @@ export const WorkspaceShell: React.FC = () => {
   // Mobile toggles (kept separate from desktop dock open/close state)
   const [mobileShowExplorer, setMobileShowExplorer] = useState<boolean>(true);
   const [mobileAiOpen, setMobileAiOpen] = useState<boolean>(false);
+  const [mobileOpencodeOpen, setMobileOpencodeOpen] = useState<boolean>(false);
 
   const [openPanels, setOpenPanels] = useState<OpenPanelRecord[]>([
     {
@@ -272,7 +274,10 @@ export const WorkspaceShell: React.FC = () => {
   sidebarLayoutRef.current = sidebarLayout;
 
   useEffect(() => {
-    if (isMobile) setMobileAiOpen(false);
+    if (isMobile) {
+      setMobileAiOpen(false);
+      setMobileOpencodeOpen(false);
+    }
   }, [isMobile]);
 
   // Persist desktop sidebar dock configuration across reloads
@@ -671,8 +676,10 @@ export const WorkspaceShell: React.FC = () => {
 
   const explorerSide = getSidebarSide(sidebarLayout, "explorer");
   const aiSide = getSidebarSide(sidebarLayout, "ai");
+  const opencodeSide = getSidebarSide(sidebarLayout, "opencode");
   const explorerVisibleDesktop = isSidebarVisible(sidebarLayout, "explorer");
   const aiVisibleDesktop = isSidebarVisible(sidebarLayout, "ai");
+  const opencodeVisibleDesktop = isSidebarVisible(sidebarLayout, "opencode");
   const leftDockVisible = isSideOpen(sidebarLayout, "left");
   const rightDockVisible = isSideOpen(sidebarLayout, "right");
 
@@ -684,6 +691,7 @@ export const WorkspaceShell: React.FC = () => {
       activeFile: activePanel?.filePath ?? null,
       activeSummary: activePanel?.summary ?? null,
       aiSidebarOpen: isMobile ? mobileAiOpen : aiVisibleDesktop,
+      opencodeSidebarOpen: isMobile ? mobileOpencodeOpen : opencodeVisibleDesktop,
       sidebars: {
         left: sidebarLayout.left,
         right: sidebarLayout.right,
@@ -706,7 +714,7 @@ export const WorkspaceShell: React.FC = () => {
         agentActions: p.agentActions || [],
       })),
     }),
-    [isMobile, activePanel, mobileAiOpen, aiVisibleDesktop, sidebarLayout, openPanels, plugins]
+    [isMobile, activePanel, mobileAiOpen, mobileOpencodeOpen, aiVisibleDesktop, opencodeVisibleDesktop, sidebarLayout, openPanels, plugins]
   );
 
   const executeBridgeRpc = useCallback(
@@ -982,7 +990,7 @@ export const WorkspaceShell: React.FC = () => {
   };
 
   const openPluginsModal = () => {
-    const mcpSnippet = JSON.stringify(
+    const antigravityMcpSnippet = JSON.stringify(
       {
         mcpServers: {
           "workshop-ui": {
@@ -995,8 +1003,22 @@ export const WorkspaceShell: React.FC = () => {
       null,
       2
     );
+    const opencodeMcpSnippet = JSON.stringify(
+      {
+        mcp: {
+          "workshop-ui": {
+            type: "local",
+            command: ["/path/to/workshop/.venv/bin/python", "/path/to/workshop/scripts/workshop_mcp.py"],
+            environment: { WORKSHOP_UI_URL: "http://127.0.0.1:8090" },
+            enabled: true,
+          },
+        },
+      },
+      null,
+      2
+    );
     setSystemModal({
-      title: "Installed Plugins & Antigravity MCP Control",
+      title: "Installed Plugins & Agent MCP Control",
       body: (
         <>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -1054,7 +1076,15 @@ export const WorkspaceShell: React.FC = () => {
               Add this entry to <code>~/.gemini/config/mcp_config.json</code> on your host so{" "}
               <code>agy --hub</code> can inspect and control every open plugin &amp; SolidCraft live:
             </p>
-            <pre className="ws-pre">{mcpSnippet}</pre>
+            <pre className="ws-pre">{antigravityMcpSnippet}</pre>
+          </div>
+
+          <div style={{ marginTop: 10 }}>
+            <strong style={{ display: "block", marginBottom: 6 }}>OpenCode Sidebar Control (MCP Config)</strong>
+            <p className="ws-card-sub" style={{ marginTop: 0 }}>
+              Add this entry to <code>~/.config/opencode/opencode.jsonc</code> so OpenCode gets the same live UI tools:
+            </p>
+            <pre className="ws-pre">{opencodeMcpSnippet}</pre>
           </div>
         </>
       ),
@@ -1073,8 +1103,10 @@ export const WorkspaceShell: React.FC = () => {
 
   const explorerPeers = getSidebarsOnSide(sidebarLayout, explorerSide);
   const aiPeers = getSidebarsOnSide(sidebarLayout, aiSide);
+  const opencodePeers = getSidebarsOnSide(sidebarLayout, opencodeSide);
   const explorerHasOpposite = getSidebarsOnSide(sidebarLayout, getOppositeSide(explorerSide)).length > 0;
   const aiHasOpposite = getSidebarsOnSide(sidebarLayout, getOppositeSide(aiSide)).length > 0;
+  const opencodeHasOpposite = getSidebarsOnSide(sidebarLayout, getOppositeSide(opencodeSide)).length > 0;
 
   const renderSideResizer = (side: SidebarSide) => {
     const open = side === "left" ? leftDockVisible : rightDockVisible;
@@ -1187,6 +1219,15 @@ export const WorkspaceShell: React.FC = () => {
               onContextMenu={(e) => handleOpenSidebarContextMenu("ai", e)}
             >
               <Bot size={19} />
+            </button>
+            <button
+              id="rail-toggle-opencode"
+              className={`ws-rail-btn ${opencodeVisibleDesktop ? "active" : ""}`}
+              title={opencodeVisibleDesktop ? "Collapse OpenCode AI Sidebar" : "Open OpenCode AI Sidebar"}
+              onClick={() => handleToggleSidebar("opencode")}
+              onContextMenu={(e) => handleOpenSidebarContextMenu("opencode", e)}
+            >
+              <Terminal size={19} />
             </button>
           </nav>
         )}
@@ -1302,9 +1343,10 @@ export const WorkspaceShell: React.FC = () => {
               <nav className="ws-mobile-nav" aria-label="Mobile Navigation">
                 <button
                   id="mobile-nav-workshop"
-                  className={`ws-mobile-nav-btn ${mobileShowExplorer && !mobileAiOpen ? "active" : ""}`}
+                  className={`ws-mobile-nav-btn ${mobileShowExplorer && !mobileAiOpen && !mobileOpencodeOpen ? "active" : ""}`}
                   onClick={() => {
                     setMobileAiOpen(false);
+                    setMobileOpencodeOpen(false);
                     setMobileShowExplorer(true);
                   }}
                 >
@@ -1315,10 +1357,11 @@ export const WorkspaceShell: React.FC = () => {
                   <button
                     id="mobile-nav-editor"
                     className={`ws-mobile-nav-btn ${
-                      !mobileShowExplorer && activePanel?.pluginId === "workshop" && !mobileAiOpen ? "active" : ""
+                      !mobileShowExplorer && activePanel?.pluginId === "workshop" && !mobileAiOpen && !mobileOpencodeOpen ? "active" : ""
                     }`}
                     onClick={() => {
                       setMobileAiOpen(false);
+                      setMobileOpencodeOpen(false);
                       setMobileShowExplorer(false);
                       if (activePanel?.pluginId !== "workshop") {
                         openPlugin("workshop");
@@ -1330,7 +1373,7 @@ export const WorkspaceShell: React.FC = () => {
                   </button>
                 )}
                 {editorPlugins.slice(0, 2).map((p) => {
-                  const isActive = !mobileShowExplorer && activePanel?.pluginId === p.id && !mobileAiOpen;
+                  const isActive = !mobileShowExplorer && activePanel?.pluginId === p.id && !mobileAiOpen && !mobileOpencodeOpen;
                   return (
                     <button
                       key={p.id}
@@ -1338,6 +1381,7 @@ export const WorkspaceShell: React.FC = () => {
                       className={`ws-mobile-nav-btn ${isActive ? "active" : ""}`}
                       onClick={() => {
                         setMobileAiOpen(false);
+                        setMobileOpencodeOpen(false);
                         setMobileShowExplorer(false);
                         openPlugin(p.id);
                       }}
@@ -1350,10 +1394,24 @@ export const WorkspaceShell: React.FC = () => {
                 <button
                   id="mobile-nav-ai"
                   className={`ws-mobile-nav-btn ${mobileAiOpen ? "active" : ""}`}
-                  onClick={() => setMobileAiOpen(true)}
+                  onClick={() => {
+                    setMobileOpencodeOpen(false);
+                    setMobileAiOpen(true);
+                  }}
                 >
                   <Bot size={18} />
-                  <span>AI</span>
+                  <span>Antigravity</span>
+                </button>
+                <button
+                  id="mobile-nav-opencode"
+                  className={`ws-mobile-nav-btn ${mobileOpencodeOpen ? "active" : ""}`}
+                  onClick={() => {
+                    setMobileAiOpen(false);
+                    setMobileOpencodeOpen(true);
+                  }}
+                >
+                  <Terminal size={18} />
+                  <span>OpenCode</span>
                 </button>
               </nav>
             </>
@@ -1372,9 +1430,11 @@ export const WorkspaceShell: React.FC = () => {
 
         {!isMobile && renderSideResizer("right")}
 
-        {/* Persistent Antigravity AI Sidebar (Desktop: docks left or right / Mobile slide-over drawer) */}
-        <AiSidebar
+        {/* Persistent AI Sidebars: Antigravity and OpenCode (Desktop docks left/right, mobile drawers) */}
+        <AgentSidebar
+          agentId="ai"
           agentsBaseUrl={config?.agents_url || ""}
+          opencodeBaseUrl=""
           isMobile={isMobile}
           open={isMobile ? mobileAiOpen : aiVisibleDesktop}
           width={sidebarLayout.widths.ai}
@@ -1388,6 +1448,26 @@ export const WorkspaceShell: React.FC = () => {
           onSelectDockTab={(id) => handleSelectDockTab(aiSide, id)}
           onSwapWithOpposite={() => handleSwapSidebarWithOpposite("ai")}
           onMoveToOpposite={() => handleMoveSidebarToSide("ai", getOppositeSide(aiSide))}
+          onStartDrag={handleStartSidebarDrag}
+          onOpenContextMenu={handleOpenSidebarContextMenu}
+        />
+        <AgentSidebar
+          agentId="opencode"
+          agentsBaseUrl=""
+          opencodeBaseUrl={config?.opencode_url || ""}
+          isMobile={isMobile}
+          open={isMobile ? mobileOpencodeOpen : opencodeVisibleDesktop}
+          width={sidebarLayout.widths.opencode}
+          side={opencodeSide}
+          dockPeers={opencodePeers}
+          hasOppositeSidebar={opencodeHasOpposite}
+          draggingResizer={draggingSideResizer === opencodeSide || suppressSidebarTransition}
+          bridgeStatus={bridgeStatus}
+          activeContextLabel={activeContextLabel}
+          onClose={() => (isMobile ? setMobileOpencodeOpen(false) : handleCollapseSide(opencodeSide))}
+          onSelectDockTab={(id) => handleSelectDockTab(opencodeSide, id)}
+          onSwapWithOpposite={() => handleSwapSidebarWithOpposite("opencode")}
+          onMoveToOpposite={() => handleMoveSidebarToSide("opencode", getOppositeSide(opencodeSide))}
           onStartDrag={handleStartSidebarDrag}
           onOpenContextMenu={handleOpenSidebarContextMenu}
         />
