@@ -37,6 +37,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 HTML_PATH = Path(__file__).resolve().parent / "web_ui.html"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agent_jobs
+
 try:
     from snapmaker_live import query_live as query_snapmaker_live
 except Exception:
@@ -255,9 +257,11 @@ class WorkshopHTTPServer(ThreadingHTTPServer):
         handler_cls,
         data_dir: Path,
         solidcraft_dir: Path | None = None,
+        agents_url: str = "",
     ):
         self.data_dir = data_dir
         self.solidcraft_dir = solidcraft_dir
+        self.agents_url = agents_url
         super().__init__(server_address, handler_cls)
 
 
@@ -312,6 +316,10 @@ class WorkshopRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "web_ui.html not found"})
                 return
             self._send_html(HTML_PATH.read_bytes())
+            return
+
+        if path == "/api/config":
+            self._send_json(HTTPStatus.OK, {"agents_url": self.server.agents_url})  # type: ignore[attr-defined]
             return
 
         if path == "/api/inventory":
@@ -446,15 +454,26 @@ def main() -> None:
         default=None,
         help="Path to extracted solidcraft-web directory (default: $SOLIDCRAFT_WEB_DIR or ./solidcraft-web)",
     )
+    parser.add_argument("--agents-url", default="", help="Public URL of the agent gateway (default: same host, port 4401)")
+    parser.add_argument("--set-agent-password", action="store_true", help="Set the password for the standalone agent gateway and exit")
     args = parser.parse_args()
 
     data_dir = resolve_data_dir(args.data_dir)
+    if args.set_agent_password:
+        import getpass
+        pw = getpass.getpass("New agent password: ")
+        if not pw or pw != getpass.getpass("Repeat: "):
+            sys.exit("Passwords empty or not matching.")
+        agent_jobs.set_password(data_dir, pw)
+        print("Agent password saved.")
+        return
     solidcraft_dir = resolve_solidcraft_dir(args.solidcraft_dir)
     server = WorkshopHTTPServer(
         (args.host, args.port),
         WorkshopRequestHandler,
         data_dir=data_dir,
         solidcraft_dir=solidcraft_dir,
+        agents_url=args.agents_url,
     )
     lan_ip = get_lan_ip()
     print("Workshop Web UI running on:")

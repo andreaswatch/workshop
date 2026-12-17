@@ -305,6 +305,7 @@
         <button class="tab-btn" data-tab="rooms">Rooms &amp; Layout</button>
         <button class="tab-btn" data-tab="projects">Projects</button>
         <button class="tab-btn" data-tab="cad3d">SolidCraft / 3D</button>
+        <button class="tab-btn" data-tab="agents">Agents</button>
       </div>
     </div>
   </header>
@@ -626,7 +627,23 @@
       else if (ACTIVE_TAB === "furniture") renderFurniture();
       else if (ACTIVE_TAB === "rooms") renderRooms();
       else if (ACTIVE_TAB === "cad3d") renderCad3d();
+      else if (ACTIVE_TAB === "agents") renderAgents();
       else renderProjects();
+    }
+
+    async function renderAgents() {
+      let base = "";
+      try { base = (await (await fetch("/api/config")).json()).agents_url || ""; } catch {}
+      if (!base) base = `${location.protocol}//${location.hostname}:4401/`;
+      const url = base.replace(/\/?$/, "/") + "__open";
+      contentEl.innerHTML = `
+        <article class="card" style="grid-column:1/-1;padding:0;overflow:hidden">
+          <div style="padding:8px 12px;display:flex;justify-content:space-between">
+            <span>Remote agents</span>
+            <a href="${url}" target="_blank" rel="noopener">Open in new tab</a>
+          </div>
+          <iframe src="${url}" style="width:100%;height:calc(100vh - 220px);min-height:480px;border:0" allow="clipboard-read; clipboard-write"></iframe>
+        </article>`;
     }
 
     async function init() {

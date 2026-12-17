@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Gateway for the Workshop Web UI + official Antigravity web UI (`agy --hub`).
+
+Starts `agy --hub` on 127.0.0.1:<hub-port> (never exposed directly) and serves it on
+<host>:<port>. When --webui-port is set (default: 8090), top-level `/` and `/api/*`
+requests are forwarded to the local Workshop Inventory Web UI so both UIs can share a
+single hostname and a single reverse-proxy Basic Auth login (e.g. Nginx Proxy Manager).
+
+Pure stdlib: an HTTP-aware async TCP proxy supporting streaming RPCs and WebSockets.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import re
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from urllib.parse import parse_qs
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agent_jobs  # noqa: E402
+from web_ui import resolve_data_dir  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+HUB_TOKEN: str | None = None
+
+LOGIN_HTML = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Workshop Agents</title>
+<style>body{font-family:system-ui;background:#0f1115;color:#e6e6e6;display:grid;place-items:center;height:100vh;margin:0}
+form{display:grid;gap:12px;width:min(320px,90vw)}input,button{padding:12px;border-radius:8px;border:1px solid #333;font-size:1rem}
+input{background:#181b22;color:inherit}button{background:#4c8dff;color:#fff;border:0}.e{color:#ff7b7b}</style>
+<form method=post action=/__login><h2>Workshop Agents</h2>%s
+<input type=password name=password placeholder=Password autofocus><button>Sign in</button></form>"""
+
+WEBUI_PATHS = {"/index.html", "/api/inventory", "/api/snapmaker-live", "/api/config"}
+
+
+def start_hub(hub_port: int) -> subprocess.Popen:
+    proc = subprocess.Popen(
+        ["agy", "--hub", "--hub-port", str(hub_port)], cwd=REPO_ROOT,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+
+    def pump() -> None:
+        global HUB_TOKEN
+        for line in proc.stdout:  # type: ignore[union-attr]
+            m = re.search(r"#t=([0-9a-f]+)", line)
+            if m:
+                HUB_TOKEN = m.group(1)
+            print("[hub]", line.rstrip(), flush=True)
+
+    threading.Thread(target=pump, daemon=True).start()
+    return proc
+
+
+def session_cookie(data_dir: Path) -> str:
+    h = (agent_jobs.runs_dir(data_dir) / ".password").read_text()
+    return hashlib.sha256(("gw:" + h).encode()).hexdigest()
+
+
+async def respond(w: asyncio.StreamWriter, status: str, body: bytes, ctype="text/html; charset=utf-8", extra=()):
+    head = [f"HTTP/1.1 {status}", f"Content-Type: {ctype}", f"Content-Length: {len(body)}",
+            "Cache-Control: no-store", "Connection: close", *extra, "", ""]
+    w.write("\r\n".join(head).encode() + body)
+    await w.drain()
+    w.close()
+
+
+async def pipe_req(cr: asyncio.StreamReader, uw: asyncio.StreamWriter):
+    try:
+        while data := await cr.read(65536):
+            uw.write(data)
+            await uw.drain()
+        if uw.can_write_eof():
+            uw.write_eof()
+    except Exception:
+        pass
+
+
+async def pipe_resp(ur: asyncio.StreamReader, cw: asyncio.StreamWriter, uw: asyncio.StreamWriter,
+                    allow_csp: str | None = None):
+    try:
+        if allow_csp is not None:
+            rhead = await ur.readuntil(b"\r\n\r\n")
+            rl = rhead.decode("latin-1").split("\r\n")[:-2]
+            rl = [l for l in rl if not l.lower().startswith("content-security-policy:")] + [
+                "Content-Security-Policy: " + allow_csp]
+            cw.write(("\r\n".join(rl) + "\r\n\r\n").encode("latin-1"))
+            await cw.drain()
+        while data := await ur.read(65536):
+            cw.write(data)
+            await cw.drain()
+    except Exception:
+        pass
+    finally:
+        for w in (cw, uw):
+            try:
+                w.close()
+            except Exception:
+                pass
+
+
+def is_webui_request(target: str, hd: dict[str, str], webui_port: int) -> bool:
+    if not webui_port:
+        return False
+    path, _, query = target.partition("?")
+    if path in WEBUI_PATHS or path.startswith("/api/") or path == "/solidcraft" or path.startswith("/solidcraft/"):
+        return True
+    if path == "/" and hd.get("sec-fetch-dest") != "iframe" and "hostTheme=" not in query:
+        return True
+    return False
+
+
+def make_handler(data_dir: Path, hub_port: int, webui_port: int, no_auth: bool, extra_ancestors: str):
+    async def handle(cr: asyncio.StreamReader, cw: asyncio.StreamWriter):
+        try:
+            raw = await asyncio.wait_for(cr.readuntil(b"\r\n\r\n"), 30)
+        except Exception:
+            cw.close()
+            return
+        lines = raw.decode("latin-1").split("\r\n")[:-2]
+        if not lines or len(lines[0].split(" ", 2)) < 3:
+            cw.close()
+            return
+        method, target, _ = lines[0].split(" ", 2)
+        headers = [tuple(l.split(":", 1)) for l in lines[1:] if ":" in l]
+        hd = {k.strip().lower(): v.strip() for k, v in headers}
+
+        if not no_auth and not agent_jobs.has_password(data_dir):
+            return await respond(cw, "503 Service Unavailable",
+                                 b"No agent password set. Run: python3 scripts/web_ui.py --set-agent-password",
+                                 "text/plain")
+        cookie_ok = no_auth or f"agyhub={session_cookie(data_dir)}" in hd.get("cookie", "")
+
+        if not no_auth and target.startswith("/__login") and method == "POST":
+            n = int(hd.get("content-length", "0"))
+            body = (await cr.readexactly(n)).decode() if n else ""
+            pw = parse_qs(body).get("password", [""])[0]
+            if agent_jobs.check_password(data_dir, pw):
+                return await respond(cw, "303 See Other", b"", extra=(
+                    f"Set-Cookie: agyhub={session_cookie(data_dir)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+                    + ("; Secure" if hd.get("x-forwarded-proto") == "https" else ""),
+                    "Location: /__open"))
+            await asyncio.sleep(1)
+            return await respond(cw, "401 Unauthorized", (LOGIN_HTML % '<p class=e>Wrong password</p>').encode())
+
+        if not cookie_ok:
+            if method == "GET" and "upgrade" not in hd:
+                return await respond(cw, "200 OK", (LOGIN_HTML % "").encode())
+            return await respond(cw, "401 Unauthorized", b"unauthorized", "text/plain")
+
+        if target.startswith("/__open"):
+            if not HUB_TOKEN:
+                return await respond(cw, "503 Service Unavailable", b"Hub is starting, reload in a few seconds.", "text/plain")
+            return await respond(cw, "303 See Other", b"", extra=(f"Location: /?hostTheme=dark#t={HUB_TOKEN}",))
+
+        to_webui = is_webui_request(target, hd, webui_port)
+        upstream_port = webui_port if to_webui else hub_port
+        try:
+            ur, uw = await asyncio.open_connection("127.0.0.1", upstream_port)
+        except OSError:
+            return await respond(cw, "502 Bad Gateway", b"Upstream not reachable", "text/plain")
+
+        upgrade = "upgrade" in hd.get("connection", "").lower()
+        out = [lines[0]]
+        for k, v in headers:
+            kl = k.strip().lower()
+            if kl in ("host", "origin", "connection", "keep-alive", "proxy-connection"):
+                continue
+            out.append(f"{k.strip()}: {v.strip()}")
+        out.append(f"Host: localhost:{upstream_port}")
+        if "origin" in hd:
+            out.append(f"Origin: http://localhost:{upstream_port}")
+        out.append("Connection: " + ("Upgrade" if upgrade else "close"))
+        uw.write(("\r\n".join(out) + "\r\n\r\n").encode("latin-1"))
+        await uw.drain()
+
+        if upgrade:
+            await asyncio.gather(pipe_req(cr, uw), pipe_resp(ur, cw, uw, None))
+            return
+
+        allow_csp = None
+        if not to_webui:
+            host = hd.get("host", "localhost").rsplit(":", 1)[0]
+            allow_csp = f"frame-ancestors 'self' http://{host}:* https://{host}:* {extra_ancestors}".strip()
+
+        req_task = asyncio.create_task(pipe_req(cr, uw))
+        resp_task = asyncio.create_task(pipe_resp(ur, cw, uw, allow_csp))
+        await resp_task
+        req_task.cancel()
+
+    return handle
+
+
+async def amain(args):
+    data_dir = resolve_data_dir(args.data_dir)
+    proc = start_hub(args.hub_port)
+    if args.no_auth:
+        print("WARNING: --no-auth: authentication is expected from the reverse proxy in front "
+              "(bind to 127.0.0.1/bridge or firewall this port).", flush=True)
+    server = await asyncio.start_server(
+        make_handler(data_dir, args.hub_port, args.webui_port, args.no_auth, args.frame_ancestors),
+        args.host, args.port)
+    print(f"Agent gateway on http://{args.host}:{args.port} -> hub 127.0.0.1:{args.hub_port}, "
+          f"webui 127.0.0.1:{args.webui_port}", flush=True)
+    async with server:
+        while proc.poll() is None:
+            await asyncio.sleep(2)
+    sys.exit(f"hub exited with {proc.returncode}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--port", type=int, default=4401)
+    ap.add_argument("--hub-port", type=int, default=4400)
+    ap.add_argument("--webui-port", type=int, default=8090,
+                    help="Local Workshop Web UI port for unified single-domain hosting (0 to disable)")
+    ap.add_argument("--data-dir", default=None)
+    ap.add_argument("--no-auth", action="store_true",
+                    help="Skip the built-in password; rely on a reverse proxy (e.g. Nginx Proxy Manager)")
+    ap.add_argument("--frame-ancestors", default="",
+                    help="Extra origins allowed to embed this UI, e.g. 'https://workshop.example.com'")
+    args = ap.parse_args()
+    try:
+        asyncio.run(amain(args))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
