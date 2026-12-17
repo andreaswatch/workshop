@@ -55,7 +55,7 @@ input{background:#181b22;color:inherit}button{background:#4c8dff;color:#fff;bord
 <form method=post action=/__login><h2>Workshop Agents</h2>%s
 <input type=password name=password placeholder=Password autofocus><button>Sign in</button></form>"""
 
-WEBUI_PATHS = {"/index.html", "/api/inventory", "/api/snapmaker-live", "/api/config"}
+WEBUI_PATHS = {"/index.html", "/manifest.webmanifest", "/api/inventory", "/api/snapmaker-live", "/api/config"}
 
 
 def start_hub(hub_port: int) -> subprocess.Popen:

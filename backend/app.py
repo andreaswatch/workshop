@@ -33,6 +33,7 @@ from backend.solidcraft import (
 
 mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("application/javascript", ".mjs")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 WEB_DIST_DIR = REPO_ROOT / "web" / "dist"
 LEGACY_HTML_PATH = REPO_ROOT / "scripts" / "web_ui.html"
@@ -215,8 +216,25 @@ def create_app(
             target = target / "index.html"
         if not target.exists() or not target.is_file():
             raise HTTPException(status_code=404, detail="UI asset not found")
+        if target.suffix.lower() == ".webmanifest":
+            return FileResponse(
+                path=target,
+                media_type="application/manifest+json; charset=utf-8",
+                headers={"Cache-Control": "no-cache"},
+            )
         ctype, _ = mimetypes.guess_type(str(target))
         return FileResponse(path=target, media_type=ctype or "application/octet-stream")
+
+    @app.api_route("/manifest.webmanifest", methods=["GET", "HEAD"])
+    def serve_manifest():
+        manifest_path = WEB_DIST_DIR / "manifest.webmanifest"
+        if not manifest_path.exists():
+            raise HTTPException(status_code=404, detail="Web app manifest not found")
+        return FileResponse(
+            path=manifest_path,
+            media_type="application/manifest+json; charset=utf-8",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     @app.api_route("/", methods=["GET", "HEAD"])
     @app.api_route("/index.html", methods=["GET", "HEAD"])

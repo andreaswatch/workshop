@@ -2,14 +2,15 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
 /**
- * Remove Vite's default `crossorigin` attribute from same-origin <script>/<link> tags
- * so browsers always include HTTP Basic Auth credentials (e.g. behind Nginx Proxy Manager).
+ * Remove Vite's default `crossorigin` (anonymous) attribute from same-origin <script>/<link> tags
+ * so browsers always include HTTP Basic Auth credentials (e.g. behind Nginx Proxy Manager),
+ * while preserving explicit `crossorigin="use-credentials"` (required for <link rel="manifest">).
  */
 function stripCrossOrigin(): Plugin {
   return {
     name: "strip-crossorigin",
     transformIndexHtml(html) {
-      return html.replace(/\s+crossorigin(?:="[^"]*")?/g, "");
+      return html.replace(/\s+crossorigin(?:="(?!use-credentials")[^"]*")?(?=[\s/>])/g, "");
     },
   };
 }

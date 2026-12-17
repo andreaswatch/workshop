@@ -38,6 +38,40 @@ def test_inventory_and_isolation_headers(tmp_path: Path) -> None:
     assert inv["counts"]["accessories"] >= 1
 
 
+def test_pwa_manifest_and_icons(tmp_path: Path) -> None:
+    data_dir = _copy_example_data(tmp_path)
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    r_root = client.get("/")
+    assert r_root.status_code == 200
+    html = r_root.text
+    assert '<meta name="theme-color" content="#0e131b"' in html
+    assert '<meta name="color-scheme" content="dark"' in html
+    assert 'rel="manifest" href="/api/ui/manifest.webmanifest" crossorigin="use-credentials"' in html
+    # Vite's anonymous crossorigin on scripts/stylesheets must remain stripped for HTTP Basic Auth
+    assert " crossorigin " not in html
+    assert 'crossorigin=""' not in html
+    assert 'crossorigin="anonymous"' not in html
+
+    for manifest_url in ("/api/ui/manifest.webmanifest", "/manifest.webmanifest"):
+        r_manifest = client.get(manifest_url)
+        assert r_manifest.status_code == 200
+        assert "application/manifest+json" in r_manifest.headers["content-type"]
+        manifest = r_manifest.json()
+        assert manifest["name"] == "Workshop OS"
+        assert manifest["display"] == "standalone"
+        assert manifest["start_url"] == "/"
+        assert manifest["scope"] == "/"
+        assert manifest["theme_color"] == "#0e131b"
+        assert manifest["background_color"] == "#0b0e14"
+        assert len(manifest["icons"]) >= 3
+        for icon in manifest["icons"]:
+            r_icon = client.get(icon["src"])
+            assert r_icon.status_code == 200
+            assert len(r_icon.content) > 100
+
+
 def test_vfs_rw_etag_and_security(tmp_path: Path) -> None:
     data_dir = _copy_example_data(tmp_path)
     app = create_app(data_dir=data_dir)

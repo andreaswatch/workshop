@@ -1,0 +1,38 @@
+{
+  "id": "/",
+  "name": "Workshop OS",
+  "short_name": "Workshop OS",
+  "description": "Modular Workshop Web OS with plugin workspace, SolidCraft 3D CAD, file explorer, and Antigravity AI sidebar.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "theme_color": "#0e131b",
+  "background_color": "#0b0e14",
+  "icons": [
+    {
+      "src": "/api/ui/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/api/ui/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/api/ui/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/api/ui/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
