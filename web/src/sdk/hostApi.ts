@@ -1,0 +1,104 @@
+import type {
+  AppConfig,
+  CadFilesPayload,
+  FsReadResult,
+  FsTreeNode,
+  GitStatusResult,
+  InventoryPayload,
+  PluginManifest,
+} from "./types";
+
+async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, { cache: "no-store", ...init });
+  const text = await res.text();
+  let data: any = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { detail: text };
+  }
+  if (!res.ok) {
+    throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export const hostApi = {
+  fetchConfig: () => jsonFetch<AppConfig>("/api/config"),
+  fetchPlugins: async (): Promise<PluginManifest[]> => {
+    const res = await jsonFetch<{ plugins: PluginManifest[] }>("/api/plugins");
+    return res.plugins || [];
+  },
+  fetchInventory: () => jsonFetch<InventoryPayload>("/api/inventory"),
+  fetchSnapmakerLive: (machineId?: string) =>
+    jsonFetch<{ online: boolean; live?: any; error?: string }>(
+      `/api/snapmaker-live${machineId ? `?id=${encodeURIComponent(machineId)}` : ""}`
+    ),
+  fetchCadFiles: () => jsonFetch<CadFilesPayload>("/api/cad-files"),
+  updateSolidcraft: (force = false) =>
+    jsonFetch<any>("/api/solidcraft-update", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force }),
+    }),
+  updateRepos: () => jsonFetch<any>("/api/update", { method: "POST" }),
+  restartServer: () => jsonFetch<any>("/api/restart", { method: "POST" }),
+
+  fs: {
+    tree: async (path = "", depth = 5): Promise<FsTreeNode> => {
+      const res = await jsonFetch<{ tree: FsTreeNode }>(
+        `/api/fs/tree?path=${encodeURIComponent(path)}&depth=${depth}`
+      );
+      return res.tree;
+    },
+    read: (path: string) =>
+      jsonFetch<FsReadResult>(`/api/fs/read?path=${encodeURIComponent(path)}`),
+    rawUrl: (path: string) => `/api/fs/read?path=${encodeURIComponent(path)}&raw=true`,
+    write: (path: string, content: string, expected_etag?: string) =>
+      jsonFetch<{ ok: boolean; path: string; size: number; mtime: number; etag: string }>(
+        "/api/fs/write",
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path, content, expected_etag, create_parents: true }),
+        }
+      ),
+    mkdir: (path: string) =>
+      jsonFetch<{ ok: boolean; path: string }>("/api/fs/mkdir", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      }),
+    move: (src: string, dst: string) =>
+      jsonFetch<{ ok: boolean; src: string; dst: string }>("/api/fs/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ src, dst }),
+      }),
+    remove: (path: string) =>
+      jsonFetch<{ ok: boolean; path: string }>(
+        `/api/fs/delete?path=${encodeURIComponent(path)}`,
+        { method: "DELETE" }
+      ),
+    upload: async (dirPath: string, file: File) => {
+      const fd = new FormData();
+      fd.append("dir_path", dirPath);
+      fd.append("file", file);
+      return jsonFetch<{ ok: boolean; path: string; size: number; etag: string }>("/api/fs/upload", {
+        method: "POST",
+        body: fd,
+      });
+    },
+    gitStatus: () => jsonFetch<GitStatusResult>("/api/fs/git/status"),
+    gitDiff: (path?: string) =>
+      jsonFetch<{ is_git: boolean; diff: string }>(
+        `/api/fs/git/diff${path ? `?path=${encodeURIComponent(path)}` : ""}`
+      ),
+    gitCommit: (message: string, paths?: string[]) =>
+      jsonFetch<{ ok: boolean; stdout: string }>("/api/fs/git/commit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message, paths }),
+      }),
+  },
+};

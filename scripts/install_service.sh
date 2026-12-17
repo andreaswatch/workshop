@@ -65,16 +65,23 @@ if [[ "${DATA_DIR}" != /* ]]; then
   DATA_DIR="$(cd "${DATA_DIR}" 2>/dev/null && pwd || echo "${REPO_ROOT}/${DATA_DIR}")"
 fi
 
-PYTHON_BIN="$(command -v python3 || true)"
-if [[ -z "${PYTHON_BIN}" ]]; then
+SYSTEM_PYTHON="$(command -v python3 || true)"
+if [[ -z "${SYSTEM_PYTHON}" ]]; then
   echo "Error: python3 not found in PATH." >&2
   exit 1
 fi
 
-if ! "${PYTHON_BIN}" -c "import yaml" >/dev/null 2>&1; then
-  echo "Error: PyYAML is required (${PYTHON_BIN} -c 'import yaml' failed)." >&2
-  echo "Install it via your package manager (e.g. python3-pyyaml) or pip." >&2
-  exit 1
+VENV_DIR="${REPO_ROOT}/.venv"
+if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
+  echo "Creating Python virtual environment at ${VENV_DIR}..."
+  "${SYSTEM_PYTHON}" -m venv "${VENV_DIR}"
+fi
+
+PYTHON_BIN="${VENV_DIR}/bin/python"
+if ! "${PYTHON_BIN}" -c "import fastapi, uvicorn, yaml, mcp" >/dev/null 2>&1; then
+  echo "Installing Workshop Web OS backend dependencies into ${VENV_DIR}..."
+  "${VENV_DIR}/bin/pip" install --quiet --upgrade pip
+  "${VENV_DIR}/bin/pip" install --quiet -e "${REPO_ROOT}"
 fi
 
 if [[ ! -f "${TEMPLATE_FILE}" ]]; then

@@ -1,0 +1,238 @@
+"""FastAPI backend for Workshop Web OS v2."""
+
+from __future__ import annotations
+
+import mimetypes
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel
+
+from backend.bridge import BridgeHub, create_bridge_router
+from backend.fs_api import create_fs_router, safe_resolve
+from backend.inventory import (
+    REPO_ROOT,
+    build_inventory_payload,
+    list_cad_files,
+    query_snapmaker_live,
+)
+from backend.plugins import create_plugins_router
+from backend.solidcraft import (
+    get_solidcraft_info,
+    resolve_solidcraft_dir,
+    solidcraft_target_dir,
+    update_solidcraft_web,
+)
+
+mimetypes.add_type("application/wasm", ".wasm")
+mimetypes.add_type("application/javascript", ".mjs")
+
+WEB_DIST_DIR = REPO_ROOT / "web" / "dist"
+LEGACY_HTML_PATH = REPO_ROOT / "scripts" / "web_ui.html"
+
+
+class SolidcraftUpdateBody(BaseModel):
+    force: bool = False
+
+
+def create_app(
+    data_dir: Path,
+    solidcraft_explicit: str | None = None,
+    agents_url: str = "",
+) -> FastAPI:
+    app = FastAPI(title="Workshop Web OS", version="2.0.0")
+    hub = BridgeHub()
+
+    app.state.data_dir = data_dir
+    app.state.solidcraft_explicit = solidcraft_explicit
+    app.state.agents_url = agents_url
+    app.state.bridge_hub = hub
+
+    def get_data_dir() -> Path:
+        return app.state.data_dir
+
+    async def on_fs_change(payload: dict[str, Any]) -> None:
+        await hub.broadcast("fs_changed", payload)
+
+    @app.middleware("http")
+    async def isolation_headers(request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        # Enable SharedArrayBuffer for same-origin SolidCraft WASM embeds while
+        # keeping same-origin agy --hub iframe and credentialless assets working.
+        if path in ("/", "/index.html") or path.startswith("/ui/"):
+            response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+            response.headers.setdefault("Cross-Origin-Embedder-Policy", "credentialless")
+        if path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
+    app.include_router(create_fs_router(get_data_dir, on_fs_change=on_fs_change))
+    app.include_router(create_plugins_router(get_data_dir))
+    app.include_router(create_bridge_router(hub))
+
+    @app.get("/api/config")
+    def api_config() -> dict:
+        sc_dir = resolve_solidcraft_dir(app.state.solidcraft_explicit)
+        sc_info = get_solidcraft_info(sc_dir)
+        return {
+            "version": "2.0.0",
+            "agents_url": app.state.agents_url,
+            "data_dir_name": get_data_dir().name,
+            "solidcraft": sc_info,
+        }
+
+    @app.get("/api/inventory")
+    def api_inventory() -> dict:
+        try:
+            return build_inventory_payload(get_data_dir())
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+    @app.get("/api/cad-files")
+    def api_cad_files() -> dict:
+        sc_dir = resolve_solidcraft_dir(app.state.solidcraft_explicit)
+        sc_info = get_solidcraft_info(sc_dir)
+        return {
+            "solidcraft_web_available": sc_info["available"],
+            "solidcraft_version": sc_info["version"],
+            "solidcraft_tag": sc_info["tag"],
+            "files": list_cad_files(get_data_dir()),
+        }
+
+    @app.get("/api/cad-file")
+    def api_cad_file(path: str = Query(...)):
+        target = safe_resolve(get_data_dir(), path)
+        if not target.exists() or not target.is_file():
+            raise HTTPException(status_code=404, detail="File not found")
+        ctype, _ = mimetypes.guess_type(str(target))
+        return FileResponse(path=target, media_type=ctype or "application/octet-stream", filename=target.name)
+
+    @app.get("/api/snapmaker-live")
+    def api_snapmaker_live(id: str | None = Query(default=None)) -> dict:
+        if query_snapmaker_live is None:
+            raise HTTPException(status_code=503, detail="snapmaker_live module unavailable")
+        try:
+            live = query_snapmaker_live(data_dir=get_data_dir(), machine_id=id)
+            return {"online": True, "live": live}
+        except Exception as exc:
+            return {"online": False, "error": str(exc)}
+
+    @app.post("/api/update")
+    def api_update():
+        ddir = get_data_dir()
+        repos = [("workshop", REPO_ROOT)]
+        if (ddir / ".git").exists() and ddir.resolve() != REPO_ROOT.resolve():
+            repos.append(("workshop-data", ddir))
+        results = []
+        all_ok = True
+        for label, repo_path in repos:
+            try:
+                proc = subprocess.run(
+                    ["git", "pull", "--ff-only"],
+                    cwd=str(repo_path),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if proc.returncode != 0:
+                    all_ok = False
+                results.append(
+                    {
+                        "repo": label,
+                        "returncode": proc.returncode,
+                        "stdout": proc.stdout.strip(),
+                        "stderr": proc.stderr.strip(),
+                    }
+                )
+            except Exception as exc:
+                all_ok = False
+                results.append({"repo": label, "returncode": -1, "stdout": "", "stderr": str(exc)})
+        return JSONResponse(status_code=200 if all_ok else 400, content={"ok": all_ok, "results": results})
+
+    @app.post("/api/solidcraft-update")
+    def api_solidcraft_update(body: SolidcraftUpdateBody | None = None):
+        target_dir = solidcraft_target_dir(app.state.solidcraft_explicit)
+        try:
+            return update_solidcraft_web(target_dir, force=bool(body.force) if body else False)
+        except Exception as exc:
+            return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+
+    @app.post("/api/restart")
+    def api_restart() -> dict:
+        def _do_restart() -> None:
+            time.sleep(0.35)
+            os.execv(sys.executable, [sys.executable, *sys.argv])
+
+        threading.Thread(target=_do_restart, daemon=True).start()
+        return {"ok": True, "message": "Restarting Workshop Web OS..."}
+
+    @app.get("/solidcraft")
+    def solidcraft_redirect():
+        return RedirectResponse(url="/solidcraft/", status_code=302)
+
+    @app.get("/solidcraft/{asset_path:path}")
+    def solidcraft_static(asset_path: str):
+        sc_dir = resolve_solidcraft_dir(app.state.solidcraft_explicit)
+        if sc_dir is None:
+            raise HTTPException(status_code=404, detail="solidcraft-web not configured")
+        rel = asset_path.lstrip("/") or "index.html"
+        target = (sc_dir / rel).resolve()
+        if not target.is_relative_to(sc_dir.resolve()):
+            raise HTTPException(status_code=403, detail="Invalid path")
+        if target.is_dir():
+            target = target / "index.html"
+        if not target.exists() or not target.is_file():
+            raise HTTPException(status_code=404, detail="File not found")
+        ctype, _ = mimetypes.guess_type(str(target))
+        if target.suffix.lower() == ".wasm":
+            ctype = "application/wasm"
+        headers = {
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Embedder-Policy": "require-corp",
+            "Cross-Origin-Resource-Policy": "same-origin",
+        }
+        return FileResponse(path=target, media_type=ctype or "application/octet-stream", headers=headers)
+
+    @app.get("/ui/{asset_path:path}")
+    def ui_static(asset_path: str):
+        if not WEB_DIST_DIR.exists():
+            raise HTTPException(status_code=404, detail="Frontend bundle web/dist not built")
+        rel = asset_path.lstrip("/") or "index.html"
+        target = (WEB_DIST_DIR / rel).resolve()
+        if not target.is_relative_to(WEB_DIST_DIR.resolve()):
+            raise HTTPException(status_code=403, detail="Invalid path")
+        if target.is_dir():
+            target = target / "index.html"
+        if not target.exists() or not target.is_file():
+            raise HTTPException(status_code=404, detail="UI asset not found")
+        ctype, _ = mimetypes.guess_type(str(target))
+        return FileResponse(path=target, media_type=ctype or "application/octet-stream")
+
+    @app.get("/")
+    @app.get("/index.html")
+    def serve_root():
+        index_html = WEB_DIST_DIR / "index.html"
+        if index_html.exists():
+            return FileResponse(
+                path=index_html,
+                media_type="text/html; charset=utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+        if LEGACY_HTML_PATH.exists():
+            return HTMLResponse(
+                content=LEGACY_HTML_PATH.read_text(encoding="utf-8"),
+                headers={"Cache-Control": "no-store"},
+            )
+        raise HTTPException(status_code=404, detail="Web UI index.html not found")
+
+    return app

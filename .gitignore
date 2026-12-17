@@ -3,9 +3,16 @@ __pycache__/
 .DS_Store
 *.swp
 .env
+.venv/
+.pytest_cache/
+*.egg-info/
 
 # Private workshop inventory data repository (cloned separately into data/)
 /data/
 
 # Optional local SolidCraft Web (WASM) bundle
 /solidcraft-web/
+
+# Frontend dependencies (keep web/dist/ tracked for zero-Node server deploys)
+/web/node_modules/
+*.tsbuildinfo

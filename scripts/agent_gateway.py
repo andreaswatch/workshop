@@ -87,8 +87,14 @@ async def pipe_resp(ur: asyncio.StreamReader, cw: asyncio.StreamWriter, uw: asyn
         if allow_csp is not None:
             rhead = await ur.readuntil(b"\r\n\r\n")
             rl = rhead.decode("latin-1").split("\r\n")[:-2]
-            rl = [l for l in rl if not l.lower().startswith("content-security-policy:")] + [
-                "Content-Security-Policy: " + allow_csp]
+            rl = [
+                l
+                for l in rl
+                if not l.lower().startswith(("content-security-policy:", "cross-origin-resource-policy:"))
+            ] + [
+                "Content-Security-Policy: " + allow_csp,
+                "Cross-Origin-Resource-Policy: same-origin",
+            ]
             cw.write(("\r\n".join(rl) + "\r\n\r\n").encode("latin-1"))
             await cw.drain()
         while data := await ur.read(65536):
@@ -108,7 +114,14 @@ def is_webui_request(target: str, hd: dict[str, str], webui_port: int) -> bool:
     if not webui_port:
         return False
     path, _, query = target.partition("?")
-    if path in WEBUI_PATHS or path.startswith("/api/") or path == "/solidcraft" or path.startswith("/solidcraft/"):
+    if (
+        path in WEBUI_PATHS
+        or path.startswith("/api/")
+        or path.startswith("/ui/")
+        or path.startswith("/plugins/")
+        or path == "/solidcraft"
+        or path.startswith("/solidcraft/")
+    ):
         return True
     if path == "/" and hd.get("sec-fetch-dest") != "iframe" and "hostTheme=" not in query:
         return True

@@ -1,0 +1,187 @@
+"""Automated tests for Workshop Web OS v2 backend: inventory, VFS, plugins, and MCP bridge."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import threading
+import time
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+EXAMPLE_DATA = REPO_ROOT / "examples" / "data"
+
+
+def _copy_example_data(tmp_path: Path) -> Path:
+    dest = tmp_path / "data"
+    shutil.copytree(EXAMPLE_DATA, dest)
+    return dest
+
+
+def test_inventory_and_isolation_headers(tmp_path: Path) -> None:
+    data_dir = _copy_example_data(tmp_path)
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    r_root = client.get("/")
+    assert r_root.status_code == 200
+    assert r_root.headers.get("cross-origin-opener-policy") == "same-origin"
+    assert r_root.headers.get("cross-origin-embedder-policy") == "credentialless"
+
+    r_inv = client.get("/api/inventory")
+    assert r_inv.status_code == 200
+    inv = r_inv.json()
+    assert inv["counts"]["machines"] >= 1
+    assert inv["counts"]["accessories"] >= 1
+
+
+def test_vfs_rw_etag_and_security(tmp_path: Path) -> None:
+    data_dir = _copy_example_data(tmp_path)
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    # Path traversal and .git must be blocked
+    assert client.get("/api/fs/read", params={"path": "../README.md"}).status_code == 403
+    assert client.get("/api/fs/read", params={"path": ".git/config"}).status_code == 403
+
+    # Create directory and write a file
+    assert client.post("/api/fs/mkdir", json={"path": "notes"}).status_code == 200
+    w1 = client.put("/api/fs/write", json={"path": "notes/test.md", "content": "# Hello\n"})
+    assert w1.status_code == 200
+    etag1 = w1.json()["etag"]
+
+    # Read back
+    r1 = client.get("/api/fs/read", params={"path": "notes/test.md"})
+    assert r1.status_code == 200
+    assert r1.json()["content"] == "# Hello\n"
+    assert r1.json()["etag"] == etag1
+
+    # Stale ETag must return 409 Conflict
+    w_conflict = client.put(
+        "/api/fs/write",
+        json={"path": "notes/test.md", "content": "# Conflict\n", "expected_etag": "wrong-etag"},
+    )
+    assert w_conflict.status_code == 409
+
+    # Valid ETag update succeeds
+    w2 = client.put(
+        "/api/fs/write",
+        json={"path": "notes/test.md", "content": "# Updated\n", "expected_etag": etag1},
+    )
+    assert w2.status_code == 200
+    assert w2.json()["etag"] != etag1
+
+    # Move & delete
+    assert client.post("/api/fs/move", json={"src": "notes/test.md", "dst": "notes/moved.md"}).status_code == 200
+    assert client.delete("/api/fs/delete", params={"path": "notes/moved.md"}).status_code == 200
+    assert client.get("/api/fs/read", params={"path": "notes/moved.md"}).status_code == 404
+
+
+def test_dropin_plugin_discovery_and_serving(tmp_path: Path) -> None:
+    data_dir = _copy_example_data(tmp_path)
+    plugin_dir = data_dir / "plugins" / "gcode-preview"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "id": "gcode-preview",
+                "name": "G-Code Preview",
+                "kind": "iframe",
+                "entry": "index.html",
+                "fileExtensions": [".gcode", ".nc"],
+                "permissions": ["fs:read"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (plugin_dir / "index.html").write_text("<h1>G-Code Plugin</h1>", encoding="utf-8")
+
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    r_list = client.get("/api/plugins")
+    assert r_list.status_code == 200
+    ids = [p["id"] for p in r_list.json()["plugins"]]
+    assert {"workshop", "files", "solidcraft", "gcode-preview"}.issubset(set(ids))
+
+    r_asset = client.get("/plugins/gcode-preview/index.html")
+    assert r_asset.status_code == 200
+    assert "G-Code Plugin" in r_asset.text
+
+
+def test_websocket_bridge_rpc_roundtrip(tmp_path: Path) -> None:
+    import asyncio
+    import socket
+    import httpx
+    import uvicorn
+    import websockets
+
+    data_dir = _copy_example_data(tmp_path)
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    # Loopback check blocks forwarded external headers
+    r_ext = client.get("/api/bridge/clients", headers={"X-Forwarded-For": "203.0.113.5"})
+    assert r_ext.status_code == 403
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(50):
+            if server.started:
+                break
+            time.sleep(0.05)
+        assert server.started
+
+        async def _run_roundtrip() -> None:
+            ws_url = f"ws://127.0.0.1:{port}/api/ws?client_id=desktop-test&device=desktop"
+            base_url = f"http://127.0.0.1:{port}"
+            async with websockets.connect(ws_url) as ws:
+                hello = json.loads(await ws.recv())
+                assert hello == {"type": "hello", "client_id": "desktop-test"}
+
+                await ws.send(
+                    json.dumps(
+                        {
+                            "type": "state_update",
+                            "state": {"activePluginId": "solidcraft", "activeFile": "projects/demo.sc"},
+                        }
+                    )
+                )
+                await asyncio.sleep(0.05)
+
+                async with httpx.AsyncClient(base_url=base_url) as hc:
+                    r_state = await hc.get("/api/bridge/state")
+                    assert r_state.status_code == 200
+                    assert r_state.json()["state"]["activePluginId"] == "solidcraft"
+
+                    call_task = asyncio.create_task(
+                        hc.post(
+                            "/api/bridge/call",
+                            json={"method": "plugin.call", "params": {"plugin_id": "solidcraft", "action": "inspect"}},
+                        )
+                    )
+                    req = json.loads(await ws.recv())
+                    assert req["type"] == "rpc_request"
+                    assert req["method"] == "plugin.call"
+                    await ws.send(
+                        json.dumps({"type": "rpc_response", "id": req["id"], "ok": True, "result": {"bodies": 2}})
+                    )
+                    resp = await call_task
+                    assert resp.status_code == 200
+                    assert resp.json()["result"] == {"bodies": 2}
+
+        asyncio.run(_run_roundtrip())
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)

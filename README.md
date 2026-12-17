@@ -1,64 +1,49 @@
-# Workshop Spec System
+# Workshop Spec System & Web OS
 
-Text-based, version-controllable management for **machines**, **accessories / tooling**, and **projects** in an OpenSpec-inspired YAML layout — with zero database overhead and a lightweight mobile-friendly Web UI.
+Text-based, version-controllable management for **machines**, **accessories / tooling**, **rooms / furniture**, and **projects** in an OpenSpec-inspired YAML layout — paired with a modular **Workshop Web OS** (Desktop Dockview splits + Mobile layout, persistent Antigravity `agy --hub` AI sidebar, plugin architecture, sandboxed Read/Write VFS, SolidCraft 3D CAD embed, and live MCP-to-Browser control).
 
 ## Two-Repository Architecture
 
 Tooling and personal workshop data are cleanly separated into two Git repositories:
 
-- **Public repository (this repo):** Scripts (`scripts/`), Web UI, systemd user service installer, AI assistant instructions (`AGENTS.md`, `GEMINI.md`), and schema examples (`examples/data/`).
-- **Private data repository (`data/`, gitignored here):** Your personal `index.yaml`, `specs/`, and `projects/`.
+- **Public repository (this repo):** FastAPI backend (`backend/`), prebuilt React/Dockview frontend (`web/dist/`), MCP UI bridge (`scripts/workshop_mcp.py`), agent gateway (`scripts/agent_gateway.py`), systemd installer, AI instructions (`AGENTS.md`, `GEMINI.md`), plugin docs (`docs/plugins.md`), and schema examples (`examples/data/`).
+- **Private data repository (`data/`, gitignored here):** Your personal `index.yaml`, `specs/`, `projects/`, and private `plugins/`.
 
 ```text
-workshop/                 # Public repo (tooling & Web UI)
-├── scripts/              # Web UI, live Moonraker telemetry helper, systemd installer
+workshop/                 # Public repo (tooling & Workshop Web OS)
+├── backend/              # FastAPI server: Inventory, RW VFS, Git, Plugins, WS Bridge
+├── web/                  # React + TypeScript + Dockview + CodeMirror (prebuilt web/dist/)
+├── scripts/              # web_ui.py, agent_gateway.py, workshop_mcp.py, install_service.sh
+├── docs/                 # remote-access.md, plugins.md
 ├── examples/data/        # Minimal example dataset to test the Web UI
 ├── AGENTS.md             # AI assistant conventions
 └── data/                 # Private repo (gitignored; cloned separately)
-    ├── index.yaml        # Central ID registry (M-xxx, A-xxx, P-xxx, W-xxx)
+    ├── index.yaml        # Central ID registry (M-xxx, A-xxx, F-xxx, R-xxx, P-xxx, W-xxx)
     ├── specs/
-    │   ├── machines/     # M-xxx-<slug>.yaml
-    │   └── accessories/  # <domain>.yaml
-    └── projects/         # P-xxx-<slug>/project.yaml + tasks.md
+    └── projects/         # P-xxx-<slug>/project.yaml + tasks.md + CAD/code files
 ```
 
 ## Quick Start
 
-1. Clone this repository and either clone your private data repository into `data/` or try the bundled example dataset:
+1. Clone this repository and either clone your private data repository into `data/` or try the bundled example dataset. The frontend production bundle (`web/dist/`) is committed in this repository, so **Node.js is not required on the server**.
 
 ```bash
-# Option A: Clone your private data repo into data/
-git clone <your-private-workshop-data-repo> data
-
-# Option B: Try the Web UI with the example dataset
-python3 scripts/web_ui.py --data-dir examples/data
-```
-
-2. Run the Web UI (reads YAML directly from disk on every request; requires `PyYAML`):
-
-```bash
-# Listen on 0.0.0.0:8080 using ./data (or $WORKSHOP_DATA_DIR):
-python3 scripts/web_ui.py
-
-# Custom port or data directory:
-python3 scripts/web_ui.py --port 8090 --data-dir ./data
-```
-
-3. Install as a `systemd` user service (default `0.0.0.0:8090`, pointing to `./data`):
-
-```bash
-./scripts/install_service.sh
-# Custom options or uninstall:
+# Option A: Install as a systemd user service (auto-creates .venv & installs Python deps):
 ./scripts/install_service.sh --port 8090 --host 0.0.0.0 --data-dir ./data
-./scripts/install_service.sh --uninstall
+
+# Option B: Run directly for development or with the example dataset:
+python3 -m venv .venv && .venv/bin/pip install -e .
+.venv/bin/python scripts/web_ui.py --data-dir examples/data --port 8090
 ```
 
-Service management:
+2. Service management:
 
 ```bash
 systemctl --user status workshop-web.service
 journalctl --user -u workshop-web.service -f
 ```
+
+3. **Plugins, File System Access & Antigravity Sidebar Control:** See [docs/plugins.md](./docs/plugins.md) for drop-in plugin manifests (`plugins/` or `data/plugins/`) and registering `scripts/workshop_mcp.py` so `agy --hub` can drive the live Web UI and SolidCraft 3D viewport. See [docs/remote-access.md](./docs/remote-access.md) for single-domain HTTPS behind Nginx Proxy Manager.
 
 ## Layout & Reference IDs (inside `data/`)
 
