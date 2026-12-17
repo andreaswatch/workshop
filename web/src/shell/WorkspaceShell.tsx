@@ -8,11 +8,12 @@ import {
 } from "dockview";
 import "dockview/dist/styles/dockview.css";
 import {
+  ArrowLeftRight,
   Bot,
   Box,
   Layers,
   PanelLeft,
-  PanelRightOpen,
+  PanelRight,
   Puzzle,
   RefreshCw,
   RotateCcw,
@@ -29,6 +30,36 @@ import { panelIdForSelection, type ExplorerSelection } from "../plugins/workshop
 import { SolidCraftPlugin } from "../plugins/solidcraft/SolidCraftPlugin";
 import { AiSidebar } from "./AiSidebar";
 import { PluginIcon } from "./PluginIcon";
+import {
+  SidebarContextMenu,
+  type SidebarContextMenuState,
+  SidebarDragOverlay,
+  type SidebarDragState,
+  type SidebarDropAction,
+  SidebarIcon,
+} from "./SidebarChrome";
+import {
+  clampSidebarWidth,
+  collapseSideInLayout,
+  createDefaultSidebarLayout,
+  getOppositeSide,
+  getSidebarSide,
+  getSidebarsOnSide,
+  isSideOpen,
+  isSidebarVisible,
+  loadSidebarLayout,
+  moveSidebarToSide,
+  openSidebarInLayout,
+  saveSidebarLayout,
+  selectSidebarOnSide,
+  SIDEBAR_BY_ID,
+  type SidebarId,
+  type SidebarLayoutState,
+  type SidebarSide,
+  swapSidebarSides,
+  swapSidebarWithOpposite,
+  toggleSidebarInLayout,
+} from "./sidebarLayout";
 import { useBridge, type BridgeStatePayload } from "./useBridge";
 
 interface ToastItem {
@@ -200,24 +231,16 @@ export const WorkspaceShell: React.FC = () => {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [plugins, setPlugins] = useState<PluginManifest[]>(FALLBACK_PLUGINS);
 
-  // Left Workshop Browser Sidebar state (Desktop)
-  const [explorerOpen, setExplorerOpen] = useState<boolean>(() => window.innerWidth >= 768);
-  const [explorerWidth, setExplorerWidth] = useState<number>(() => {
-    const saved = Number(localStorage.getItem("workshop_explorer_width"));
-    return saved >= 210 && saved <= 520 ? saved : 275;
-  });
-  const [draggingLeftResizer, setDraggingLeftResizer] = useState(false);
+  // Symmetric Left & Right Sidebar Dock layout state (Desktop)
+  const [sidebarLayout, setSidebarLayout] = useState<SidebarLayoutState>(() => loadSidebarLayout());
+  const [draggingSideResizer, setDraggingSideResizer] = useState<SidebarSide | null>(null);
+  const [suppressSidebarTransition, setSuppressSidebarTransition] = useState(false);
+  const [sidebarDrag, setSidebarDrag] = useState<SidebarDragState | null>(null);
+  const [sidebarContextMenu, setSidebarContextMenu] = useState<SidebarContextMenuState | null>(null);
 
-  // Right Antigravity AI Sidebar state
-  const [aiOpen, setAiOpen] = useState<boolean>(() => window.innerWidth >= 1024);
-  const [aiWidth, setAiWidth] = useState<number>(() => {
-    const saved = Number(localStorage.getItem("workshop_ai_width"));
-    return saved >= 280 && saved <= 760 ? saved : 420;
-  });
-  const [draggingRightResizer, setDraggingRightResizer] = useState(false);
-
-  // Mobile toggle: show Workshop browser sidebar vs active editor tab
+  // Mobile toggles (kept separate from desktop dock open/close state)
   const [mobileShowExplorer, setMobileShowExplorer] = useState<boolean>(true);
+  const [mobileAiOpen, setMobileAiOpen] = useState<boolean>(false);
 
   const [openPanels, setOpenPanels] = useState<OpenPanelRecord[]>([
     {
@@ -232,6 +255,7 @@ export const WorkspaceShell: React.FC = () => {
   const [systemModal, setSystemModal] = useState<{ title: string; body: React.ReactNode } | null>(null);
   const [updatingRepos, setUpdatingRepos] = useState(false);
 
+  const shellRef = useRef<HTMLDivElement | null>(null);
   const dockApiRef = useRef<DockviewApi | null>(null);
   const dockHostRef = useRef<HTMLDivElement | null>(null);
   const actionHandlersRef = useRef<Map<string, PluginActionHandler>>(new Map());
@@ -239,18 +263,22 @@ export const WorkspaceShell: React.FC = () => {
   const pluginsRef = useRef<PluginManifest[]>(plugins);
   const openPanelsRef = useRef<OpenPanelRecord[]>(openPanels);
   const activePanelIdRef = useRef<string>(activePanelId);
-  const explorerWidthRef = useRef<number>(explorerWidth);
-  const aiWidthRef = useRef<number>(aiWidth);
+  const sidebarLayoutRef = useRef<SidebarLayoutState>(sidebarLayout);
+  const justDraggedSidebarRef = useRef<boolean>(false);
 
   pluginsRef.current = plugins;
   openPanelsRef.current = openPanels;
   activePanelIdRef.current = activePanelId;
-  explorerWidthRef.current = explorerWidth;
-  aiWidthRef.current = aiWidth;
+  sidebarLayoutRef.current = sidebarLayout;
 
   useEffect(() => {
-    if (isMobile) setAiOpen(false);
+    if (isMobile) setMobileAiOpen(false);
   }, [isMobile]);
+
+  // Persist desktop sidebar dock configuration across reloads
+  useEffect(() => {
+    saveSidebarLayout(sidebarLayout);
+  }, [sidebarLayout]);
 
   useEffect(() => {
     hostApi.fetchConfig().then(setConfig).catch(() => {});
@@ -262,23 +290,52 @@ export const WorkspaceShell: React.FC = () => {
       .catch(() => {});
   }, []);
 
-  // Re-layout Dockview overlay panels smoothly whenever left/right sidebars collapse or expand
+  const flashSuppressSidebarTransition = useCallback(() => {
+    setSuppressSidebarTransition(true);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        setSuppressSidebarTransition(false);
+      });
+    });
+  }, []);
+
+  const updateSidebarLayoutInstant = useCallback(
+    (updater: (prev: SidebarLayoutState) => SidebarLayoutState) => {
+      flashSuppressSidebarTransition();
+      setSidebarLayout(updater);
+    },
+    [flashSuppressSidebarTransition]
+  );
+
+  // Keep Dockview sized accurately whenever sidebars open, close, swap, switch tabs, or resize
   useEffect(() => {
     if (isMobile) return;
+    const el = dockHostRef.current;
     const syncLayout = () => {
       const api = dockApiRef.current;
-      const el = dockHostRef.current;
-      if (api && el) {
-        api.layout(el.clientWidth, el.clientHeight);
+      const hostEl = dockHostRef.current;
+      if (api && hostEl && hostEl.clientWidth > 0 && hostEl.clientHeight > 0) {
+        api.layout(hostEl.clientWidth, hostEl.clientHeight);
       }
     };
+    const ro = el && typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncLayout) : null;
+    if (ro && el) ro.observe(el);
     const t1 = window.setTimeout(syncLayout, 30);
     const t2 = window.setTimeout(syncLayout, 210);
     return () => {
+      ro?.disconnect();
       window.clearTimeout(t1);
       window.clearTimeout(t2);
     };
-  }, [explorerOpen, aiOpen, isMobile]);
+  }, [
+    isMobile,
+    sidebarLayout.leftOpen,
+    sidebarLayout.rightOpen,
+    sidebarLayout.activeLeft,
+    sidebarLayout.activeRight,
+    sidebarLayout.left,
+    sidebarLayout.right,
+  ]);
 
   const notify = useCallback((message: string, level: ToastLevel = "info") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -425,11 +482,175 @@ export const WorkspaceShell: React.FC = () => {
       const targetPlugin = matchPluginForFile(pluginsRef.current, path, pluginId);
       openPlugin(targetPlugin.id, { filePath: path });
       if (isMobile) {
-        setAiOpen(false);
+        setMobileAiOpen(false);
         setMobileShowExplorer(false);
       }
     },
     [openPlugin, isMobile]
+  );
+
+  // Sidebar dock manipulation actions (all preserve mounted React trees & iframes)
+  const handleToggleSidebar = useCallback(
+    (id: SidebarId) => {
+      const prev = sidebarLayoutRef.current;
+      const side = getSidebarSide(prev, id);
+      const switchingSameSideTab =
+        (side === "left" && prev.leftOpen && prev.activeLeft !== id) ||
+        (side === "right" && prev.rightOpen && prev.activeRight !== id);
+      if (switchingSameSideTab) {
+        updateSidebarLayoutInstant((cur) => toggleSidebarInLayout(cur, id));
+      } else {
+        setSidebarLayout((cur) => toggleSidebarInLayout(cur, id));
+      }
+    },
+    [updateSidebarLayoutInstant]
+  );
+
+  const handleOpenSidebar = useCallback(
+    (id: SidebarId) => {
+      const prev = sidebarLayoutRef.current;
+      const side = getSidebarSide(prev, id);
+      const switchingSameSideTab =
+        (side === "left" && prev.leftOpen && prev.activeLeft !== id) ||
+        (side === "right" && prev.rightOpen && prev.activeRight !== id);
+      if (switchingSameSideTab) {
+        updateSidebarLayoutInstant((cur) => openSidebarInLayout(cur, id));
+      } else {
+        setSidebarLayout((cur) => openSidebarInLayout(cur, id));
+      }
+    },
+    [updateSidebarLayoutInstant]
+  );
+
+  const handleCollapseSide = useCallback((side: SidebarSide) => {
+    setSidebarLayout((cur) => collapseSideInLayout(cur, side));
+  }, []);
+
+  const handleSelectDockTab = useCallback(
+    (side: SidebarSide, id: SidebarId) => {
+      updateSidebarLayoutInstant((cur) => selectSidebarOnSide(cur, side, id));
+    },
+    [updateSidebarLayoutInstant]
+  );
+
+  const handleSwapSides = useCallback(() => {
+    updateSidebarLayoutInstant((cur) => swapSidebarSides(cur));
+  }, [updateSidebarLayoutInstant]);
+
+  const handleSwapSidebarWithOpposite = useCallback(
+    (id: SidebarId) => {
+      updateSidebarLayoutInstant((cur) => swapSidebarWithOpposite(cur, id));
+    },
+    [updateSidebarLayoutInstant]
+  );
+
+  const handleMoveSidebarToSide = useCallback(
+    (id: SidebarId, targetSide: SidebarSide) => {
+      updateSidebarLayoutInstant((cur) => moveSidebarToSide(cur, id, targetSide));
+    },
+    [updateSidebarLayoutInstant]
+  );
+
+  const handleResetSidebarLayout = useCallback(() => {
+    updateSidebarLayoutInstant(() => createDefaultSidebarLayout());
+    notify("Sidebar layout reset to default", "info");
+  }, [updateSidebarLayoutInstant, notify]);
+
+  const handleOpenSidebarContextMenu = useCallback((id: SidebarId, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setSidebarContextMenu({ sidebarId: id, x: e.clientX, y: e.clientY });
+  }, []);
+
+  // Pointer-based drag-and-drop for freely swapping or docking any sidebar left <-> right
+  const handleStartSidebarDrag = useCallback(
+    (sidebarId: SidebarId, e: React.PointerEvent) => {
+      if (isMobile || e.button !== 0) return;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const sourceSide = getSidebarSide(sidebarLayoutRef.current, sidebarId);
+      let dragActive = false;
+      let latestDrop: SidebarDropAction = null;
+
+      const hitDropZone = (x: number, y: number): SidebarDropAction => {
+        const zones = shellRef.current?.querySelectorAll<HTMLElement>("[data-sidebar-drop]");
+        if (!zones) return null;
+        for (const el of zones) {
+          const rect = el.getBoundingClientRect();
+          if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+            return (el.dataset.sidebarDrop as SidebarDropAction) || null;
+          }
+        }
+        return null;
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("keydown", onKeyDown);
+      };
+
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === "Escape") {
+          cleanup();
+          setSidebarDrag(null);
+        }
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        if (!dragActive) {
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+          dragActive = true;
+          setSidebarContextMenu(null);
+          setSidebarDrag({
+            sidebarId,
+            sourceSide,
+            clientX: ev.clientX,
+            clientY: ev.clientY,
+            activeDrop: null,
+          });
+          return;
+        }
+        latestDrop = hitDropZone(ev.clientX, ev.clientY);
+        setSidebarDrag({
+          sidebarId,
+          sourceSide,
+          clientX: ev.clientX,
+          clientY: ev.clientY,
+          activeDrop: latestDrop,
+        });
+      };
+
+      const onUp = () => {
+        cleanup();
+        if (!dragActive) return;
+        justDraggedSidebarRef.current = true;
+        window.setTimeout(() => {
+          justDraggedSidebarRef.current = false;
+        }, 0);
+        setSidebarDrag(null);
+
+        if (latestDrop === "swap") {
+          handleSwapSidebarWithOpposite(sidebarId);
+        } else if (latestDrop === "dock-left") {
+          handleMoveSidebarToSide(sidebarId, "left");
+        } else if (latestDrop === "dock-right") {
+          handleMoveSidebarToSide(sidebarId, "right");
+        }
+      };
+
+      const onCancel = () => {
+        cleanup();
+        if (dragActive) setSidebarDrag(null);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
+      window.addEventListener("keydown", onKeyDown);
+    },
+    [isMobile, handleSwapSidebarWithOpposite, handleMoveSidebarToSide]
   );
 
   const hostBridge = useMemo<HostBridge>(
@@ -448,6 +669,13 @@ export const WorkspaceShell: React.FC = () => {
   const activePanel = openPanels.find((p) => p.panelId === activePanelId) || openPanels[0] || null;
   const activePlugin = plugins.find((p) => p.id === activePanel?.pluginId) || plugins[0];
 
+  const explorerSide = getSidebarSide(sidebarLayout, "explorer");
+  const aiSide = getSidebarSide(sidebarLayout, "ai");
+  const explorerVisibleDesktop = isSidebarVisible(sidebarLayout, "explorer");
+  const aiVisibleDesktop = isSidebarVisible(sidebarLayout, "ai");
+  const leftDockVisible = isSideOpen(sidebarLayout, "left");
+  const rightDockVisible = isSideOpen(sidebarLayout, "right");
+
   const bridgeState = useMemo<BridgeStatePayload>(
     () => ({
       device: isMobile ? "mobile" : "desktop",
@@ -455,7 +683,15 @@ export const WorkspaceShell: React.FC = () => {
       activePluginId: activePanel?.pluginId ?? null,
       activeFile: activePanel?.filePath ?? null,
       activeSummary: activePanel?.summary ?? null,
-      aiSidebarOpen: aiOpen,
+      aiSidebarOpen: isMobile ? mobileAiOpen : aiVisibleDesktop,
+      sidebars: {
+        left: sidebarLayout.left,
+        right: sidebarLayout.right,
+        activeLeft: sidebarLayout.activeLeft,
+        activeRight: sidebarLayout.activeRight,
+        leftOpen: sidebarLayout.leftOpen,
+        rightOpen: sidebarLayout.rightOpen,
+      },
       openPanels: openPanels.map((p) => ({
         panelId: p.panelId,
         pluginId: p.pluginId,
@@ -470,7 +706,7 @@ export const WorkspaceShell: React.FC = () => {
         agentActions: p.agentActions || [],
       })),
     }),
-    [isMobile, activePanel, aiOpen, openPanels, plugins]
+    [isMobile, activePanel, mobileAiOpen, aiVisibleDesktop, sidebarLayout, openPanels, plugins]
   );
 
   const executeBridgeRpc = useCallback(
@@ -504,6 +740,22 @@ export const WorkspaceShell: React.FC = () => {
           closePanel(panelId);
           return { ok: true, panel_id: panelId };
         }
+        case "ui.swap_sidebars": {
+          handleSwapSides();
+          return { ok: true };
+        }
+        case "ui.move_sidebar": {
+          const sid = String(params.sidebar_id || "") as SidebarId;
+          const side = String(params.side || "") as SidebarSide;
+          if (!SIDEBAR_BY_ID[sid]) throw new Error(`Unknown sidebar '${sid}'`);
+          if (side !== "left" && side !== "right") throw new Error("side must be 'left' or 'right'");
+          if (params.swap) {
+            handleSwapSidebarWithOpposite(sid);
+          } else {
+            handleMoveSidebarToSide(sid, side);
+          }
+          return { ok: true, sidebar_id: sid, side };
+        }
         case "ui.notify": {
           notify(String(params.message || ""), (params.level as ToastLevel) || "info");
           return { ok: true };
@@ -530,7 +782,17 @@ export const WorkspaceShell: React.FC = () => {
           throw new Error(`Unsupported RPC method: ${method}`);
       }
     },
-    [bridgeState, openPlugin, openFile, closePanel, notify, isMobile]
+    [
+      bridgeState,
+      openPlugin,
+      openFile,
+      closePanel,
+      notify,
+      isMobile,
+      handleSwapSides,
+      handleSwapSidebarWithOpposite,
+      handleMoveSidebarToSide,
+    ]
   );
 
   const handleFsChanged = useCallback((ev: { event: string; path: string }) => {
@@ -550,17 +812,36 @@ export const WorkspaceShell: React.FC = () => {
     handleFsChanged
   );
 
-  // Desktop Left Workshop Sidebar resize drag
+  // Desktop Left / Right Sidebar resize drag (dynamically targets whichever sidebar is active on that side)
   useEffect(() => {
-    if (!draggingLeftResizer) return;
+    if (!draggingSideResizer) return;
+    const side = draggingSideResizer;
     const onMove = (e: MouseEvent) => {
+      const cur = sidebarLayoutRef.current;
+      const targetId = side === "left" ? cur.activeLeft : cur.activeRight;
+      if (!targetId) return;
       const railWidth = 54;
-      const next = Math.min(520, Math.max(210, e.clientX - railWidth));
-      setExplorerWidth(next);
+      const otherSide = getOppositeSide(side);
+      const otherActive = otherSide === "left" ? cur.activeLeft : cur.activeRight;
+      const otherWidth = isSideOpen(cur, otherSide) && otherActive ? cur.widths[otherActive] : 0;
+      const rawWidth = side === "left" ? e.clientX - railWidth : window.innerWidth - e.clientX;
+      const def = SIDEBAR_BY_ID[targetId];
+      const maxAvailable = Math.max(def.minWidth, window.innerWidth - railWidth - otherWidth - 200);
+      const next = Math.min(maxAvailable, clampSidebarWidth(targetId, rawWidth));
+      setSidebarLayout((prev) =>
+        prev.widths[targetId] === next
+          ? prev
+          : {
+              ...prev,
+              widths: {
+                ...prev.widths,
+                [targetId]: next,
+              },
+            }
+      );
     };
     const onUp = () => {
-      setDraggingLeftResizer(false);
-      localStorage.setItem("workshop_explorer_width", String(explorerWidthRef.current));
+      setDraggingSideResizer(null);
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
@@ -568,26 +849,7 @@ export const WorkspaceShell: React.FC = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [draggingLeftResizer]);
-
-  // Desktop Right AI Sidebar resize drag
-  useEffect(() => {
-    if (!draggingRightResizer) return;
-    const onMove = (e: MouseEvent) => {
-      const next = Math.min(760, Math.max(280, window.innerWidth - e.clientX));
-      setAiWidth(next);
-    };
-    const onUp = () => {
-      setDraggingRightResizer(false);
-      localStorage.setItem("workshop_ai_width", String(aiWidthRef.current));
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    return () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-  }, [draggingRightResizer]);
+  }, [draggingSideResizer]);
 
   // Dockview panel renderer
   const renderPluginById = useCallback(
@@ -618,13 +880,13 @@ export const WorkspaceShell: React.FC = () => {
         <Wrench size={34} color="var(--accent)" />
         <h3 style={{ margin: 0 }}>No editor tabs open</h3>
         <p style={{ maxWidth: 420, margin: 0 }}>
-          Pick a project, machine, part, or file from the Workshop Explorer sidebar on the left, or launch an editor tab
-          below.
+          Pick a project, machine, part, or file from the Workshop Explorer sidebar on the {explorerSide}, or launch an
+          editor tab below.
         </p>
         <div className="plugin-toolbar-group" style={{ marginTop: 6 }}>
-          {!explorerOpen && (
-            <button className="btn" onClick={() => setExplorerOpen(true)}>
-              <PanelLeft size={14} /> Show Explorer Sidebar
+          {!explorerVisibleDesktop && (
+            <button className="btn" onClick={() => handleOpenSidebar("explorer")}>
+              {explorerSide === "left" ? <PanelLeft size={14} /> : <PanelRight size={14} />} Show Explorer Sidebar
             </button>
           )}
           <button
@@ -645,7 +907,7 @@ export const WorkspaceShell: React.FC = () => {
         </div>
       </div>
     ),
-    [explorerOpen, openPlugin]
+    [explorerSide, explorerVisibleDesktop, handleOpenSidebar, openPlugin]
   );
 
   const handleDockReady = useCallback((event: DockviewReadyEvent) => {
@@ -807,12 +1069,31 @@ export const WorkspaceShell: React.FC = () => {
       : activePanel.summary || activePanel.title
     : "Workspace";
 
-  const isDraggingAnyResizer = draggingLeftResizer || draggingRightResizer;
+  const isDraggingAnyResizer = draggingSideResizer !== null;
+
+  const explorerPeers = getSidebarsOnSide(sidebarLayout, explorerSide);
+  const aiPeers = getSidebarsOnSide(sidebarLayout, aiSide);
+  const explorerHasOpposite = getSidebarsOnSide(sidebarLayout, getOppositeSide(explorerSide)).length > 0;
+  const aiHasOpposite = getSidebarsOnSide(sidebarLayout, getOppositeSide(aiSide)).length > 0;
+
+  const renderSideResizer = (side: SidebarSide) => {
+    const open = side === "left" ? leftDockVisible : rightDockVisible;
+    if (!open) return null;
+    const activeId = side === "left" ? sidebarLayout.activeLeft : sidebarLayout.activeRight;
+    return (
+      <div
+        className={`ws-resizer ${draggingSideResizer === side ? "dragging" : ""}`}
+        style={{ order: side === "left" ? 11 : 29 }}
+        onMouseDown={() => setDraggingSideResizer(side)}
+        title={`Drag to resize ${activeId ? SIDEBAR_BY_ID[activeId].title : "sidebar"}`}
+      />
+    );
+  };
 
   const handleMobileAfterNavigate = useCallback(() => {
     if (isMobile) {
       setMobileShowExplorer(false);
-      setAiOpen(false);
+      setMobileAiOpen(false);
     }
   }, [isMobile]);
 
@@ -823,7 +1104,10 @@ export const WorkspaceShell: React.FC = () => {
       activePanel={activePanel}
       onAfterNavigate={handleMobileAfterNavigate}
     >
-      <div className={`ws-shell ${isDraggingAnyResizer ? "is-dragging" : ""}`}>
+      <div
+        ref={shellRef}
+        className={`ws-shell ${isDraggingAnyResizer ? "is-dragging" : ""} ${sidebarDrag ? "is-sidebar-dragging" : ""} ${suppressSidebarTransition ? "no-sidebar-transition" : ""}`}
+      >
         {/* Desktop Activity Rail */}
         {!isMobile && (
           <nav className="ws-rail" aria-label="Workshop Activity Rail">
@@ -834,9 +1118,9 @@ export const WorkspaceShell: React.FC = () => {
             {/* Workshop Browser Sidebar Toggle */}
             <button
               id="rail-toggle-explorer"
-              className={`ws-rail-btn ${explorerOpen ? "active" : ""}`}
-              title={explorerOpen ? "Collapse Workshop Explorer Sidebar" : "Open Workshop Explorer Sidebar"}
-              onClick={() => setExplorerOpen((v) => !v)}
+              className={`ws-rail-btn ${explorerVisibleDesktop ? "active" : ""}`}
+              title={explorerVisibleDesktop ? "Collapse Workshop Explorer Sidebar" : "Open Workshop Explorer Sidebar"}
+              onClick={() => handleToggleSidebar("explorer")}
             >
               <Wrench size={19} />
             </button>
@@ -888,35 +1172,44 @@ export const WorkspaceShell: React.FC = () => {
               <RotateCcw size={17} />
             </button>
             <button
-              id="rail-toggle-ai"
-              className={`ws-rail-btn ${aiOpen ? "active" : ""}`}
-              title={aiOpen ? "Collapse Antigravity AI Sidebar" : "Open Antigravity AI Sidebar"}
-              onClick={() => setAiOpen((v) => !v)}
+              id="rail-swap-sidebars"
+              className="ws-rail-btn"
+              title="Swap left and right sidebars"
+              onClick={handleSwapSides}
             >
-              {aiOpen ? <Bot size={19} /> : <PanelRightOpen size={19} />}
+              <ArrowLeftRight size={17} />
+            </button>
+            <button
+              id="rail-toggle-ai"
+              className={`ws-rail-btn ${aiVisibleDesktop ? "active" : ""}`}
+              title={aiVisibleDesktop ? "Collapse Antigravity AI Sidebar" : "Open Antigravity AI Sidebar"}
+              onClick={() => handleToggleSidebar("ai")}
+              onContextMenu={(e) => handleOpenSidebarContextMenu("ai", e)}
+            >
+              <Bot size={19} />
             </button>
           </nav>
         )}
 
-        {/* Desktop Persistent Left Workshop Browser Sidebar + Resize Handle */}
+        {/* Desktop Workshop Explorer Sidebar (docks left or right) */}
         {!isMobile && (
-          <>
-            <WorkshopSidebar
-              isMobile={false}
-              open={explorerOpen}
-              width={explorerWidth}
-              draggingResizer={draggingLeftResizer}
-              onCollapse={() => setExplorerOpen(false)}
-            />
-            {explorerOpen && (
-              <div
-                className={`ws-resizer ${draggingLeftResizer ? "dragging" : ""}`}
-                onMouseDown={() => setDraggingLeftResizer(true)}
-                title="Drag to resize Workshop Explorer sidebar"
-              />
-            )}
-          </>
+          <WorkshopSidebar
+            isMobile={false}
+            open={explorerVisibleDesktop}
+            width={sidebarLayout.widths.explorer}
+            side={explorerSide}
+            dockPeers={explorerPeers}
+            hasOppositeSidebar={explorerHasOpposite}
+            draggingResizer={draggingSideResizer === explorerSide || suppressSidebarTransition}
+            onCollapse={() => handleCollapseSide(explorerSide)}
+            onSelectDockTab={(id) => handleSelectDockTab(explorerSide, id)}
+            onSwapWithOpposite={() => handleSwapSidebarWithOpposite("explorer")}
+            onMoveToOpposite={() => handleMoveSidebarToSide("explorer", getOppositeSide(explorerSide))}
+            onStartDrag={handleStartSidebarDrag}
+            onOpenContextMenu={handleOpenSidebarContextMenu}
+          />
         )}
+        {!isMobile && renderSideResizer("left")}
 
         {/* Center Editor Tab Area (Desktop Keep-Alive Dockview OR Mobile Keep-Alive Stage) */}
         <div className="ws-main-area">
@@ -948,7 +1241,7 @@ export const WorkspaceShell: React.FC = () => {
                     id="mobile-btn-ai"
                     className="btn btn-primary"
                     style={{ padding: "5px 10px" }}
-                    onClick={() => setAiOpen(true)}
+                    onClick={() => setMobileAiOpen(true)}
                   >
                     <Bot size={15} />
                     <span>AI</span>
@@ -1009,9 +1302,9 @@ export const WorkspaceShell: React.FC = () => {
               <nav className="ws-mobile-nav" aria-label="Mobile Navigation">
                 <button
                   id="mobile-nav-workshop"
-                  className={`ws-mobile-nav-btn ${mobileShowExplorer && !aiOpen ? "active" : ""}`}
+                  className={`ws-mobile-nav-btn ${mobileShowExplorer && !mobileAiOpen ? "active" : ""}`}
                   onClick={() => {
-                    setAiOpen(false);
+                    setMobileAiOpen(false);
                     setMobileShowExplorer(true);
                   }}
                 >
@@ -1022,10 +1315,10 @@ export const WorkspaceShell: React.FC = () => {
                   <button
                     id="mobile-nav-editor"
                     className={`ws-mobile-nav-btn ${
-                      !mobileShowExplorer && activePanel?.pluginId === "workshop" && !aiOpen ? "active" : ""
+                      !mobileShowExplorer && activePanel?.pluginId === "workshop" && !mobileAiOpen ? "active" : ""
                     }`}
                     onClick={() => {
-                      setAiOpen(false);
+                      setMobileAiOpen(false);
                       setMobileShowExplorer(false);
                       if (activePanel?.pluginId !== "workshop") {
                         openPlugin("workshop");
@@ -1037,14 +1330,14 @@ export const WorkspaceShell: React.FC = () => {
                   </button>
                 )}
                 {editorPlugins.slice(0, 2).map((p) => {
-                  const isActive = !mobileShowExplorer && activePanel?.pluginId === p.id && !aiOpen;
+                  const isActive = !mobileShowExplorer && activePanel?.pluginId === p.id && !mobileAiOpen;
                   return (
                     <button
                       key={p.id}
                       id={`mobile-nav-${p.id}`}
                       className={`ws-mobile-nav-btn ${isActive ? "active" : ""}`}
                       onClick={() => {
-                        setAiOpen(false);
+                        setMobileAiOpen(false);
                         setMobileShowExplorer(false);
                         openPlugin(p.id);
                       }}
@@ -1056,8 +1349,8 @@ export const WorkspaceShell: React.FC = () => {
                 })}
                 <button
                   id="mobile-nav-ai"
-                  className={`ws-mobile-nav-btn ${aiOpen ? "active" : ""}`}
-                  onClick={() => setAiOpen(true)}
+                  className={`ws-mobile-nav-btn ${mobileAiOpen ? "active" : ""}`}
+                  onClick={() => setMobileAiOpen(true)}
                 >
                   <Bot size={18} />
                   <span>AI</span>
@@ -1077,26 +1370,40 @@ export const WorkspaceShell: React.FC = () => {
           )}
         </div>
 
-        {/* Desktop Right Resizable Handle */}
-        {!isMobile && aiOpen && (
-          <div
-            className={`ws-resizer ${draggingRightResizer ? "dragging" : ""}`}
-            onMouseDown={() => setDraggingRightResizer(true)}
-            title="Drag to resize Antigravity sidebar"
-          />
-        )}
+        {!isMobile && renderSideResizer("right")}
 
-        {/* Persistent Antigravity AI Sidebar (Desktop split / Mobile slide-over drawer) */}
+        {/* Persistent Antigravity AI Sidebar (Desktop: docks left or right / Mobile slide-over drawer) */}
         <AiSidebar
           agentsBaseUrl={config?.agents_url || ""}
           isMobile={isMobile}
-          open={aiOpen}
-          width={aiWidth}
-          draggingResizer={draggingRightResizer}
+          open={isMobile ? mobileAiOpen : aiVisibleDesktop}
+          width={sidebarLayout.widths.ai}
+          side={aiSide}
+          dockPeers={aiPeers}
+          hasOppositeSidebar={aiHasOpposite}
+          draggingResizer={draggingSideResizer === aiSide || suppressSidebarTransition}
           bridgeStatus={bridgeStatus}
           activeContextLabel={activeContextLabel}
-          onClose={() => setAiOpen(false)}
+          onClose={() => (isMobile ? setMobileAiOpen(false) : handleCollapseSide(aiSide))}
+          onSelectDockTab={(id) => handleSelectDockTab(aiSide, id)}
+          onSwapWithOpposite={() => handleSwapSidebarWithOpposite("ai")}
+          onMoveToOpposite={() => handleMoveSidebarToSide("ai", getOppositeSide(aiSide))}
+          onStartDrag={handleStartSidebarDrag}
+          onOpenContextMenu={handleOpenSidebarContextMenu}
         />
+
+        {!isMobile && sidebarDrag && <SidebarDragOverlay drag={sidebarDrag} layout={sidebarLayout} />}
+        {!isMobile && sidebarContextMenu && (
+          <SidebarContextMenu
+            menu={sidebarContextMenu}
+            layout={sidebarLayout}
+            onClose={() => setSidebarContextMenu(null)}
+            onSwapWithOpposite={handleSwapSidebarWithOpposite}
+            onMoveToSide={handleMoveSidebarToSide}
+            onToggleSidebar={handleToggleSidebar}
+            onResetLayout={handleResetSidebarLayout}
+          />
+        )}
 
         {/* Global System / Plugin Info Modal */}
         {systemModal && (

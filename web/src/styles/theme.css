@@ -1495,3 +1495,234 @@ pre,
     border-right: 0;
   }
 }
+
+/* ============================================================================
+   Free Sidebar Placement (left/right swap, dock tabs, drag & drop)
+   ============================================================================ */
+
+.ws-main-area {
+  order: 20;
+}
+
+.ws-shell.no-sidebar-transition .ws-sidebar {
+  transition: none !important;
+}
+
+.ws-shell.is-sidebar-dragging {
+  user-select: none;
+  cursor: grabbing;
+}
+
+.ws-shell.is-sidebar-dragging iframe {
+  pointer-events: none;
+}
+
+.ws-sidebar-drag-handle {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.ws-drag-grip {
+  color: var(--text-muted);
+  opacity: 0.5;
+  flex-shrink: 0;
+  margin-left: -4px;
+}
+
+.ws-sidebar-drag-handle:hover .ws-drag-grip {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.ws-sidebar-dock-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 4px 6px 0;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.ws-sidebar-dock-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 7px 7px 0 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: grab;
+  touch-action: none;
+}
+
+.ws-sidebar-dock-tab:hover {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.ws-sidebar-dock-tab.active {
+  color: var(--text-primary);
+  background: var(--bg-rail);
+  border-color: var(--border-subtle);
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* Drag & drop overlay */
+.ws-sidebar-drop-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  pointer-events: none;
+}
+
+.ws-sidebar-drop-column {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: min(360px, 34vw);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: rgba(5, 8, 13, 0.55);
+  backdrop-filter: blur(2px);
+}
+
+.ws-sidebar-drop-column.side-left {
+  left: 54px;
+}
+
+.ws-sidebar-drop-column.side-right {
+  right: 0;
+}
+
+.ws-sidebar-drop-zone {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: rgba(18, 24, 34, 0.7);
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
+}
+
+.ws-sidebar-drop-zone.primary {
+  flex: 2;
+}
+
+.ws-sidebar-drop-zone.hovered {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: scale(1.01);
+}
+
+.ws-sidebar-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 16px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.ws-sidebar-drop-card strong {
+  color: var(--text-primary);
+  font-size: 13.5px;
+}
+
+.ws-sidebar-drop-zone.hovered .ws-sidebar-drop-card svg {
+  color: var(--accent);
+}
+
+.ws-sidebar-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 95;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--accent);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+
+/* Context menu */
+.ws-context-menu {
+  position: fixed;
+  z-index: 100;
+  min-width: 230px;
+  padding: 5px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-modal);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ws-context-menu-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px 7px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 3px;
+}
+
+.ws-context-menu-side {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.ws-context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ws-context-menu-item:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.ws-context-menu-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border-subtle);
+}
+
+.ws-sidebar.side-right.collapsed-desktop {
+  border-left: 0;
+}

@@ -201,6 +201,34 @@ def solidcraft_call(
 
 
 @mcp.tool()
+def ui_swap_sidebars(client_id: str | None = None) -> dict[str, Any]:
+    """Swap the left and right sidebar docks (e.g. Workshop Explorer <-> Antigravity) in the live UI."""
+    return _bridge_call("ui.swap_sidebars", {}, client_id=client_id)
+
+
+@mcp.tool()
+def ui_move_sidebar(
+    sidebar_id: str,
+    side: str,
+    swap: bool = False,
+    client_id: str | None = None,
+) -> dict[str, Any]:
+    """Move a sidebar to the left or right dock.
+
+    Args:
+        sidebar_id: 'explorer' (Workshop) or 'ai' (Antigravity).
+        side: 'left' or 'right'.
+        swap: If true, swap with the sidebar on the opposite side instead of docking together as tabs.
+        client_id: Optional target browser client_id.
+    """
+    return _bridge_call(
+        "ui.move_sidebar",
+        {"sidebar_id": sidebar_id, "side": side, "swap": swap},
+        client_id=client_id,
+    )
+
+
+@mcp.tool()
 def ui_notify(
     message: str,
     level: str = "info",

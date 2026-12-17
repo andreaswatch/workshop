@@ -1,14 +1,19 @@
 import React, { useRef } from "react";
 import {
+  ArrowLeftRight,
   FilePlus2,
   FolderPlus,
   GitBranch,
+  GripVertical,
   PanelLeftClose,
+  PanelRightClose,
   RefreshCw,
   Search,
   Upload,
   Wrench,
 } from "lucide-react";
+import { SidebarDockTabs } from "../../shell/SidebarChrome";
+import type { SidebarId, SidebarSide } from "../../shell/sidebarLayout";
 import { ExplorerTree } from "./ExplorerTree";
 import { useWorkshop } from "./WorkshopContext";
 
@@ -16,20 +21,36 @@ interface WorkshopSidebarProps {
   isMobile: boolean;
   open: boolean;
   width: number;
+  side?: SidebarSide;
+  dockPeers?: SidebarId[];
+  hasOppositeSidebar?: boolean;
   draggingResizer?: boolean;
   onCollapse: () => void;
+  onSelectDockTab?: (id: SidebarId) => void;
+  onSwapWithOpposite?: () => void;
+  onMoveToOpposite?: () => void;
+  onStartDrag?: (id: SidebarId, e: React.PointerEvent) => void;
+  onOpenContextMenu?: (id: SidebarId, e: React.MouseEvent) => void;
 }
 
 /**
- * Persistent left Workshop browser sidebar (separated from the center Dockview editor tabs).
+ * Persistent Workshop browser sidebar (can dock on either the left or right side on desktop).
  * Houses search, file/folder/upload creation, Workshop/Files explorer tree, and Git status.
  */
 export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
   isMobile,
   open,
   width,
+  side = "left",
+  dockPeers = ["explorer"],
+  hasOppositeSidebar = true,
   draggingResizer = false,
   onCollapse,
+  onSelectDockTab,
+  onSwapWithOpposite,
+  onMoveToOpposite,
+  onStartDrag,
+  onOpenContextMenu,
 }) => {
   const {
     inventory,
@@ -65,20 +86,47 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
     await uploadFile(file);
   };
 
+  const oppositeSide = side === "left" ? "right" : "left";
   const cls = isMobile
-    ? "ws-left-sidebar mobile-explorer"
-    : `ws-left-sidebar ${open ? "" : "collapsed-desktop"} ${draggingResizer ? "no-transition" : ""}`;
+    ? "ws-left-sidebar ws-sidebar mobile-explorer"
+    : `ws-left-sidebar ws-sidebar side-${side} ${open ? "" : "collapsed-desktop"} ${draggingResizer ? "no-transition" : ""}`;
 
   return (
     <aside
       id="workshop-sidebar"
       className={cls}
-      style={isMobile ? undefined : { width: open ? `${width}px` : "0px" }}
+      style={
+        isMobile
+          ? undefined
+          : {
+              width: open ? `${width}px` : "0px",
+              order: side === "left" ? 10 : 30,
+            }
+      }
       aria-label="Workshop Explorer Sidebar"
     >
-      {/* Sidebar Header (36px height on desktop to align with Dockview tab bar & AI sidebar) */}
-      <div className="ws-sidebar-header">
-        <div className="ws-sidebar-title">
+      {!isMobile && onSelectDockTab && onStartDrag && onOpenContextMenu && (
+        <SidebarDockTabs
+          side={side}
+          peers={dockPeers}
+          activeId="explorer"
+          onSelect={onSelectDockTab}
+          onStartDrag={onStartDrag}
+          onOpenContextMenu={onOpenContextMenu}
+        />
+      )}
+
+      {/* Sidebar Header (36px height on desktop to align with Dockview tab bar & sibling sidebar) */}
+      <div
+        className="ws-sidebar-header"
+        onContextMenu={!isMobile && onOpenContextMenu ? (e) => onOpenContextMenu("explorer", e) : undefined}
+      >
+        <div
+          className={`ws-sidebar-title ${!isMobile ? "ws-sidebar-drag-handle" : ""}`}
+          title={!isMobile ? "Drag to swap or move Workshop sidebar to the other side (right-click for options)" : undefined}
+          onPointerDown={!isMobile && onStartDrag ? (e) => onStartDrag("explorer", e) : undefined}
+        >
+          {!isMobile && <GripVertical size={13} className="ws-drag-grip" />}
           <Wrench size={14} color="var(--accent)" />
           <span>Workshop</span>
         </div>
@@ -112,6 +160,28 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
           >
             <RefreshCw size={13} />
           </button>
+          {!isMobile && (onSwapWithOpposite || onMoveToOpposite) && (
+            <button
+              id="btn-move-explorer-sidebar"
+              className="btn btn-ghost btn-icon"
+              title={
+                hasOppositeSidebar
+                  ? `Swap with ${oppositeSide} sidebar (Shift+click to dock together on ${oppositeSide})`
+                  : `Move Workshop sidebar to ${oppositeSide}`
+              }
+              onClick={(e) => {
+                if (e.shiftKey && onMoveToOpposite) {
+                  onMoveToOpposite();
+                } else if (onSwapWithOpposite) {
+                  onSwapWithOpposite();
+                } else if (onMoveToOpposite) {
+                  onMoveToOpposite();
+                }
+              }}
+            >
+              <ArrowLeftRight size={13} />
+            </button>
+          )}
           {!isMobile && (
             <button
               id="btn-close-explorer-sidebar"
@@ -119,7 +189,7 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
               title="Collapse Workshop sidebar"
               onClick={onCollapse}
             >
-              <PanelLeftClose size={15} />
+              {side === "left" ? <PanelLeftClose size={15} /> : <PanelRightClose size={15} />}
             </button>
           )}
         </div>

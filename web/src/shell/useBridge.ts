@@ -9,6 +9,14 @@ export interface BridgeStatePayload {
   activeFile: string | null;
   activeSummary: string | null;
   aiSidebarOpen: boolean;
+  sidebars?: {
+    left: string[];
+    right: string[];
+    activeLeft: string | null;
+    activeRight: string | null;
+    leftOpen: boolean;
+    rightOpen: boolean;
+  };
   openPanels: Array<{
     panelId: string;
     pluginId: string;

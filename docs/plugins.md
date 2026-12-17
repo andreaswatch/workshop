@@ -80,3 +80,7 @@ Register `scripts/workshop_mcp.py` in `~/.gemini/config/mcp_config.json` on the 
 ## 3. SolidCraft Web Server Storage & CAD Import
 
 The built-in `solidcraft` plugin embeds `/solidcraft/index.html` same-origin so both `window.solidcraft` (`document.import`, `document.export`, `document.saved`, `execute`, `inspect`, `ui.documents`, `ui.screenshot`) and SolidCraft Web's WASM file-drop VFS pipeline are available. JSON designs (`.sc.json` / JSON `.sc`) load and save directly via `document.import` / `document.export` against `/api/fs/*`, while `.step`, `.stp`, `.igs`, `.iges`, `.stl`, `.glb`, `.gltf`, `.3mf`, `.obj`, and binary `.sc` containers are streamed from `/api/fs/read?raw=true` into SolidCraft Web's native WASM importer.
+
+## 4. Freely Swappable Sidebars
+
+The Workshop Explorer and Antigravity sidebars can each dock on the **left or right**. Drag a sidebar header onto the drop zone of the opposite side to swap or dock together (tabs), click the swap icon in its header (Shift+click docks together), right-click a header for a placement menu, or use the swap button in the activity rail. Layout and widths persist in `localStorage` (`workshop_sidebar_layout_v1`). Sidebars are never unmounted when moved, so the Antigravity iframe keeps its session. MCP: `ui_swap_sidebars()` and `ui_move_sidebar(sidebar_id, side, swap?)`.

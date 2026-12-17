@@ -1,5 +1,16 @@
 import React, { useMemo, useRef } from "react";
-import { Bot, ExternalLink, PanelRightClose, RefreshCw, X } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Bot,
+  ExternalLink,
+  GripVertical,
+  PanelLeftClose,
+  PanelRightClose,
+  RefreshCw,
+  X,
+} from "lucide-react";
+import { SidebarDockTabs } from "./SidebarChrome";
+import type { SidebarId, SidebarSide } from "./sidebarLayout";
 import type { BridgeStatus } from "./useBridge";
 
 interface AiSidebarProps {
@@ -7,10 +18,18 @@ interface AiSidebarProps {
   isMobile: boolean;
   open: boolean;
   width: number;
+  side?: SidebarSide;
+  dockPeers?: SidebarId[];
+  hasOppositeSidebar?: boolean;
   draggingResizer?: boolean;
   bridgeStatus: BridgeStatus;
   activeContextLabel: string;
   onClose: () => void;
+  onSelectDockTab?: (id: SidebarId) => void;
+  onSwapWithOpposite?: () => void;
+  onMoveToOpposite?: () => void;
+  onStartDrag?: (id: SidebarId, e: React.PointerEvent) => void;
+  onOpenContextMenu?: (id: SidebarId, e: React.MouseEvent) => void;
 }
 
 export const AiSidebar: React.FC<AiSidebarProps> = ({
@@ -18,10 +37,18 @@ export const AiSidebar: React.FC<AiSidebarProps> = ({
   isMobile,
   open,
   width,
+  side = "right",
+  dockPeers = ["ai"],
+  hasOppositeSidebar = true,
   draggingResizer = false,
   bridgeStatus,
   activeContextLabel,
   onClose,
+  onSelectDockTab,
+  onSwapWithOpposite,
+  onMoveToOpposite,
+  onStartDrag,
+  onOpenContextMenu,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -38,19 +65,46 @@ export const AiSidebar: React.FC<AiSidebarProps> = ({
     return base.replace(/\/?$/, "/") + "__open";
   }, [agentsBaseUrl]);
 
+  const oppositeSide = side === "left" ? "right" : "left";
   const cls = isMobile
     ? `ws-ai-sidebar mobile-drawer ${open ? "open" : ""}`
-    : `ws-ai-sidebar ${open ? "" : "collapsed-desktop"} ${draggingResizer ? "no-transition" : ""}`;
+    : `ws-ai-sidebar ws-sidebar side-${side} ${open ? "" : "collapsed-desktop"} ${draggingResizer ? "no-transition" : ""}`;
 
   return (
     <aside
       id="ai-sidebar"
       className={cls}
-      style={isMobile ? undefined : { width: open ? `${width}px` : "0px" }}
+      style={
+        isMobile
+          ? undefined
+          : {
+              width: open ? `${width}px` : "0px",
+              order: side === "left" ? 10 : 30,
+            }
+      }
       aria-label="Antigravity AI Sidebar"
     >
-      <div className="ws-ai-header">
-        <div className="ws-ai-title">
+      {!isMobile && onSelectDockTab && onStartDrag && onOpenContextMenu && (
+        <SidebarDockTabs
+          side={side}
+          peers={dockPeers}
+          activeId="ai"
+          onSelect={onSelectDockTab}
+          onStartDrag={onStartDrag}
+          onOpenContextMenu={onOpenContextMenu}
+        />
+      )}
+
+      <div
+        className="ws-ai-header"
+        onContextMenu={!isMobile && onOpenContextMenu ? (e) => onOpenContextMenu("ai", e) : undefined}
+      >
+        <div
+          className={`ws-ai-title ${!isMobile ? "ws-sidebar-drag-handle" : ""}`}
+          title={!isMobile ? "Drag to swap or move Antigravity sidebar to the other side (right-click for options)" : undefined}
+          onPointerDown={!isMobile && onStartDrag ? (e) => onStartDrag("ai", e) : undefined}
+        >
+          {!isMobile && <GripVertical size={13} className="ws-drag-grip" />}
           <span
             className={`ws-dot ${bridgeStatus === "online" ? "online" : bridgeStatus === "connecting" ? "connecting" : ""}`}
             title={`MCP Control Bridge: ${bridgeStatus}`}
@@ -63,7 +117,7 @@ export const AiSidebar: React.FC<AiSidebarProps> = ({
             </span>
           )}
         </div>
-        <div className="plugin-toolbar-group">
+        <div className="plugin-toolbar-group" style={{ flexWrap: "nowrap", gap: 2 }}>
           <button
             className="btn btn-ghost btn-icon"
             title="Reload Antigravity Hub"
@@ -82,13 +136,35 @@ export const AiSidebar: React.FC<AiSidebarProps> = ({
           >
             <ExternalLink size={14} />
           </a>
+          {!isMobile && (onSwapWithOpposite || onMoveToOpposite) && (
+            <button
+              id="btn-move-ai-sidebar"
+              className="btn btn-ghost btn-icon"
+              title={
+                hasOppositeSidebar
+                  ? `Swap with ${oppositeSide} sidebar (Shift+click to dock together on ${oppositeSide})`
+                  : `Move Antigravity sidebar to ${oppositeSide}`
+              }
+              onClick={(e) => {
+                if (e.shiftKey && onMoveToOpposite) {
+                  onMoveToOpposite();
+                } else if (onSwapWithOpposite) {
+                  onSwapWithOpposite();
+                } else if (onMoveToOpposite) {
+                  onMoveToOpposite();
+                }
+              }}
+            >
+              <ArrowLeftRight size={13} />
+            </button>
+          )}
           <button
             id="btn-close-ai-sidebar"
             className="btn btn-ghost btn-icon"
             title={isMobile ? "Back to workspace" : "Collapse sidebar"}
             onClick={onClose}
           >
-            {isMobile ? <X size={16} /> : <PanelRightClose size={15} />}
+            {isMobile ? <X size={16} /> : side === "left" ? <PanelLeftClose size={15} /> : <PanelRightClose size={15} />}
           </button>
         </div>
       </div>
