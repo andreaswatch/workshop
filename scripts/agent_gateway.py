@@ -149,11 +149,68 @@ def get_hub_session(hub_port: int) -> str | None:
 STATIC_EXTS = (".js", ".css", ".wasm", ".png", ".svg", ".ico", ".otf", ".ttf", ".woff", ".woff2", ".json", ".webmanifest", ".map")
 OPENCODE_PREFIX = "/__opencode"
 
-OPENCODE_INJECT = b"""<script>(function(){
-var of=window.fetch;window.fetch=function(a,b){b=b||{};try{var h=new Headers(b.headers||(a&&a.headers)||{});h.set('X-Workshop-Agent','opencode');if(a instanceof Request){a=new Request(a,{headers:h});}else{b.headers=h;}}catch(e){}return of.call(this,a,b);};
-if(window.EventSource){var OE=window.EventSource;window.EventSource=class extends OE{constructor(u,o){try{u=new URL(u,location.href);u.searchParams.set('__oc','1');}catch(e){}super(u.toString(),o);}};}
-if(window.WebSocket){var OW=window.WebSocket;window.WebSocket=class extends OW{constructor(u,p){try{u=new URL(u,location.href);u.searchParams.set('__oc','1');}catch(e){}super(u.toString(),p);}};}
+# Rewrites every root-relative URL of the OpenCode web app to the /__opencode prefix so the
+# app (including its dynamically imported chunks) stays inside the proxied namespace, and keeps
+# the router happy by exposing the original app path while the document is mounted.
+OPENCODE_INJECT_TEMPLATE = """<script>(function(){
+var PREFIX=__PREFIX__;var APP_PATH=__APP_PATH__;
+var origReplace=history.replaceState.bind(history);var origPush=history.pushState.bind(history);
+function prefix(u){
+  try{
+    if(u===undefined||u===null)return u;
+    if(typeof u!=="string")u=String(u);
+    if(u.indexOf("//")===0)return u;
+    if(/^https?:\\/\\//i.test(u)){
+      var a=new URL(u,location.href);
+      if(a.origin!==location.origin)return u;
+      return a.origin+PREFIX+a.pathname+a.search+a.hash;
+    }
+    if(u.charAt(0)==="/"){
+      if(u.indexOf(PREFIX)===0)return u;
+      return PREFIX+u;
+    }
+    return u;
+  }catch(e){return u;}
+}
+history.pushState=function(s,t,u){return origPush(s,t,prefix(u));};
+history.replaceState=function(s,t,u){return origReplace(s,t,prefix(u));};
+var of=window.fetch;window.fetch=function(a,b){try{
+  var req=(a instanceof Request)?a:null;
+  var url=req?req.url:String(a);
+  var abs=null;try{abs=new URL(url,location.href);}catch(e){}
+  var same=abs?(abs.origin===location.origin):true;
+  var target=prefix(url);
+  if(req){var nr=new Request(target,req);if(same){nr.headers.set('X-Workshop-Agent','opencode');}a=nr;}
+  else{a=target;if(same){b=Object.assign({},b||{});b.headers=new Headers(b.headers||{});b.headers.set('X-Workshop-Agent','opencode');}}
+}catch(e){}return of.call(this,a,b);};
+if(window.EventSource){var OE=window.EventSource;window.EventSource=function(u,o){return new OE(prefix(String(u)),o);};}
+if(window.WebSocket){var OW=window.WebSocket;window.WebSocket=function(u,p){return new OW(prefix(String(u)),p);};}
+try{origReplace(null,"",APP_PATH);}catch(e){}
+window.addEventListener("load",function(){try{if(location.pathname===APP_PATH)origReplace(null,"",PREFIX+APP_PATH);}catch(e){}});
 })();</script>"""
+
+OPENCODE_STATIC_RE = re.compile(
+    rb"""(?P<q>["'])/(?P<path>(?:assets/|favicon[^"']*|site\.webmanifest|apple-touch-icon[^"']*|"""
+    rb"""apple-mobile-icon[^"']*|social-share\.png))"""
+)
+
+
+def opencode_inject(app_path: str) -> bytes:
+    return (
+        OPENCODE_INJECT_TEMPLATE
+        .replace("__PREFIX__", json.dumps(OPENCODE_PREFIX))
+        .replace("__APP_PATH__", json.dumps(app_path))
+    ).encode("utf-8")
+
+
+def rewrite_opencode_html(body: bytes) -> bytes:
+    """Point the OpenCode shell's own static assets to the /__opencode namespace."""
+    prefix = OPENCODE_PREFIX.encode("utf-8")
+
+    def repl(m: "re.Match[bytes]") -> bytes:
+        return m.group("q") + prefix + b"/" + m.group("path")
+
+    return OPENCODE_STATIC_RE.sub(repl, body)
 
 
 def is_opencode_request(target: str, hd: dict[str, str]) -> bool:
@@ -316,22 +373,42 @@ async def proxy_to_opencode(
     method, _, version = lines[0].split(" ", 2)
     upgrade = "upgrade" in hd.get("connection", "").lower()
     path = target.partition("?")[0]
-    routed_target = strip_opencode_prefix(target) if path.startswith(OPENCODE_PREFIX) else target
+    mounted = path == OPENCODE_PREFIX or path.startswith(OPENCODE_PREFIX + "/")
+    routed_target = strip_opencode_prefix(target) if mounted else target
     routed_line = f"{method} {routed_target} {version}"
     auth_header = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode("ascii")
     allow_csp = None if upgrade else frame_csp(hd, extra_ancestors)
 
-    if inject_html and not upgrade and method == "GET":
+    last_segment = path.rsplit("/", 1)[-1]
+    agent_tagged = hd.get("x-workshop-agent", "").lower() == "opencode"
+    dest = hd.get("sec-fetch-dest", "").lower()
+    accept = hd.get("accept", "").lower()
+    app_path = routed_target.partition("?")[0] or "/"
+    is_document = (
+        method == "GET"
+        and not upgrade
+        and not agent_tagged
+        and not app_path.startswith("/api/")
+        and (dest in ("document", "iframe", "frame") or "text/html" in accept or "." not in last_segment)
+    )
+
+    if inject_html and is_document:
+        # The OpenCode app is a SPA: always serve its index shell and hand the requested
+        # path to the client so deep links keep working behind the prefix.
+        if not app_path.startswith("/"):
+            app_path = "/" + app_path
         try:
-            st, reason, hdrs, body = await asyncio.to_thread(fetch_html, port, routed_target, auth_header)
+            st, reason, hdrs, body = await asyncio.to_thread(fetch_html, port, "/", auth_header)
         except OSError:
             return await respond(cw, "502 Bad Gateway", b"Upstream not reachable", "text/plain")
         ctype = next((v for k, v in hdrs if k.lower() == "content-type"), "text/html; charset=utf-8")
         if "text/html" in ctype.lower():
+            body = rewrite_opencode_html(body)
+            inject = opencode_inject(app_path)
             if b"<head>" in body:
-                body = body.replace(b"<head>", b"<head>" + OPENCODE_INJECT, 1)
+                body = body.replace(b"<head>", b"<head>" + inject, 1)
             else:
-                body = OPENCODE_INJECT + body
+                body = inject + body
         extra = tuple(f"{k}: {v}" for k, v in hdrs if k.lower() != "content-type") + (
             f"Content-Security-Policy: {allow_csp}",
             "Cross-Origin-Resource-Policy: same-origin",

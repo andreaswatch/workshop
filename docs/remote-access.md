@@ -12,9 +12,9 @@ Browser ──HTTPS + Basic Auth──> NPM (workshop.example.com)
 ```
 
 All three UIs share the exact same origin, so the browser reuses one Basic Auth session for
-the iframes, API calls and WebSockets. The gateway injects a small script into the OpenCode
-HTML that tags its `/api/*` fetches and WebSockets, then routes them to the loopback OpenCode
-server; no second proxy host is required.
+the iframes, API calls and WebSockets. The gateway rewrites the OpenCode shell so its assets,
+`/api/*` calls and WebSockets all live under the `/__opencode/` prefix and are routed to the
+loopback OpenCode server; no second proxy host is required.
 
 ## 1. Services on the host
 
