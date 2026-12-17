@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from pydantic import BaseModel
 
 from backend.bridge import BridgeHub, create_bridge_router
+from backend.cad_proxy import create_cad_proxy_router
 from backend.fs_api import create_fs_router, safe_resolve
 from backend.inventory import (
     REPO_ROOT,
@@ -86,6 +87,7 @@ def create_app(
     app.include_router(create_plugins_router(get_data_dir))
     app.include_router(create_bridge_router(hub))
     app.include_router(create_voice_router(get_data_dir))
+    app.include_router(create_cad_proxy_router())
 
     @app.get("/api/config")
     def api_config() -> dict:

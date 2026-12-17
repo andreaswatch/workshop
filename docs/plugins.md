@@ -145,3 +145,13 @@ opencode attach http://<workshop-host>:4402 --dir /home/andreas/dev/workshop
 - The `/__opencode/` prefix on the main gateway port only serves the browser web app; CLI `attach` needs the dedicated listener.
 - Pass `-u opencode -p <password>` (or `OPENCODE_SERVER_PASSWORD`) when the gateway enforces auth.
 - Migrate existing sessions between machines with `opencode export <sessionID>` / `opencode import <file>`, or move them between projects with `POST /api/session/{id}/move`.
+
+## 6. text-to-cad Viewer (`/ttc`)
+
+The `text-to-cad` drop-in plugin embeds the viewer of the local **cad** engine as an alternative to SolidCraft. The engine refuses to be framed by another origin (`frame-ancestors 'self'`), so the Workshop backend proxies it same-origin (`backend/cad_proxy.py`):
+
+- `/ttc/...` - the viewer page and its assets, proxied from the engine root with the engine's page token added.
+- `/api/v1/...` - the viewer's API.
+- `/<document-uuid>` - a document page the viewer navigated to.
+
+The engine is discovered from the cad state folder (`CAD_STATE_DIR`, default `~/.local/state/cad`: token in `engines/token`, port from the engine record or 3245; `CAD_ENGINE_URL` overrides the base URL). Like the rest of the Web UI's file API, the proxy is reachable wherever the Web UI is (bind address, reverse-proxy auth): the engine can read the whole local filesystem and build documents by running scripts, so keep the Web UI itself access-controlled. Start the engine with `cad server start`.

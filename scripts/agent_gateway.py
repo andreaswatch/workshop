@@ -3,8 +3,9 @@
 
 Starts `agy --hub` and `opencode serve` on loopback ports (never exposed directly) and
 serves them on <host>:<port> and <host>:<opencode-port>. When --webui-port is set
-(default: 8090), top-level `/` and `/api/*` requests on <port> are forwarded to the local
-Workshop Inventory Web UI so the UI and both agents share a single hostname and a single
+(default: 8090), top-level `/`, `/api/*` and the CAD viewer (`/ttc/*`, document pages)
+requests on <port> are forwarded to the local Workshop Inventory Web UI so the UI and
+both agents share a single hostname and a single
 reverse-proxy Basic Auth login (e.g. Nginx Proxy Manager). OpenCode is available on the same
 origin under `/__opencode/`; the optional <opencode-port> listener is kept for dedicated
 OpenCode hosting.
@@ -62,6 +63,8 @@ input{background:#181b22;color:inherit}button{background:#4c8dff;color:#fff;bord
 <input type=password name=password placeholder=Password autofocus><button>Sign in</button></form>"""
 
 WEBUI_PATHS = {"/index.html", "/manifest.webmanifest", "/api/inventory", "/api/snapmaker-live", "/api/config"}
+# A CAD document page of the text-to-cad viewer proxied by the Web UI (``/ttc``).
+DOCUMENT_PATH = re.compile(r"/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
 def start_hub(hub_port: int) -> subprocess.Popen:
@@ -349,6 +352,9 @@ def is_webui_request(target: str, hd: dict[str, str], webui_port: int) -> bool:
         or path.startswith("/api/")
         or path.startswith("/ui/")
         or path.startswith("/plugins/")
+        or path == "/ttc"
+        or path.startswith("/ttc/")
+        or DOCUMENT_PATH.fullmatch(path)
         or path == "/solidcraft"
         or path.startswith("/solidcraft/")
     ):

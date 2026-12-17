@@ -1,0 +1,13 @@
+{
+  "id": "text-to-cad",
+  "name": "text-to-cad Viewer",
+  "shortName": "CAD View",
+  "description": "The text-to-cad viewer for CAD documents held by the local cad engine, embedded next to SolidCraft.",
+  "icon": "box",
+  "kind": "iframe",
+  "entry": "/ttc/",
+  "order": 35,
+  "fileExtensions": [],
+  "permissions": ["fs:read"],
+  "agentActions": []
+}

@@ -357,3 +357,96 @@ def test_cad_binary_sc_detection_and_listing(tmp_path: Path) -> None:
     names = {f["name"] for f in r_cad.json()["files"]}
     assert {"container.sc", "design.sc.json", "part.step", "mesh.stl", "scene.glb", "plate.3mf"}.issubset(names)
 
+
+
+def test_cad_proxy_embeds_viewer_same_origin(tmp_path: Path, monkeypatch) -> None:
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import urlsplit
+
+    seen: list[str] = []
+    guard: list[str] = []
+
+    class Engine(BaseHTTPRequestHandler):
+        def log_message(self, *args) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            guard.append(self.headers.get("x-cad-viewer", ""))
+            self.do_GET()
+
+        def do_GET(self) -> None:
+            seen.append(self.path)
+            path = urlsplit(self.path).path
+            if path == "/old":
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/new")
+                self.end_headers()
+                return
+            if path.startswith("/api/v1"):
+                body = b'{"app": "cad-viewer"}'
+                ctype = "application/json"
+            else:
+                body = b"<html><head><title>text-to-cad</title></head><body>viewer</body></html>"
+                ctype = "text/html; charset=utf-8"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    engine = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+    thread = threading.Thread(target=engine.serve_forever, daemon=True)
+    thread.start()
+    state = tmp_path / "cad-state" / "engines"
+    state.mkdir(parents=True)
+    (state / "token").write_text("test-page-token\n", encoding="utf-8")
+    monkeypatch.setenv("CAD_STATE_DIR", str(tmp_path / "cad-state"))
+    monkeypatch.setenv("CAD_ENGINE_URL", f"http://127.0.0.1:{engine.server_port}")
+
+    app = create_app(data_dir=_copy_example_data(tmp_path))
+    client = TestClient(app)
+
+    try:
+        r_page = client.get("/ttc/?token=stale")
+        assert r_page.status_code == 200
+        assert '<base href="/ttc/">' in r_page.text
+        assert "token=test-page-token" in seen[-1]
+        assert "stale" not in seen[-1]
+
+        r_open = client.post("/api/v1/documents", json={"path": "/tmp/part.step"}, headers={"x-cad-viewer": "1"})
+        assert r_open.status_code == 200
+        assert guard == ["1"]
+
+        r_api = client.get("/api/v1/server")
+        assert r_api.status_code == 200
+        assert r_api.json()["app"] == "cad-viewer"
+        assert seen[-1].startswith("/api/v1/server")
+
+        document = "022d6ced-725d-5baf-82d5-e63376d306be"
+        r_doc = client.get(f"/{document}")
+        assert r_doc.status_code == 200
+        assert seen[-1].startswith(f"/{document}")
+
+        r_redirect = client.get("/ttc/old", follow_redirects=False)
+        assert r_redirect.status_code == 302
+        assert r_redirect.headers["location"] == "/ttc/new"
+
+        r_bare = client.get("/ttc?a=1", follow_redirects=False)
+        assert r_bare.status_code == 307
+        assert r_bare.headers["location"] == "/ttc/?a=1"
+    finally:
+        engine.shutdown()
+        thread.join(timeout=5)
+
+    monkeypatch.setenv("CAD_STATE_DIR", str(tmp_path / "no-engine"))
+    r_none = client.get("/ttc/")
+    assert r_none.status_code == 503
+
+
+def test_text_to_cad_plugin_is_listed(tmp_path: Path) -> None:
+    app = create_app(data_dir=_copy_example_data(tmp_path))
+    client = TestClient(app)
+    plugins = client.get("/api/plugins").json()["plugins"]
+    viewer = next(p for p in plugins if p["id"] == "text-to-cad")
+    assert viewer["kind"] == "iframe"
+    assert viewer["entry"] == "/ttc/"
