@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>HTML Viewer</title>
+<style>
+  :root {
+    --bg-panel: #121822;
+    --bg-elevated: #192230;
+    --bg-hover: #212d3f;
+    --border-subtle: rgba(148, 163, 184, 0.15);
+    --text-primary: #eef2f6;
+    --text-secondary: #9aa8bc;
+    --text-muted: #6c7b90;
+    --accent: #38bdf8;
+    --accent-soft: rgba(56, 189, 248, 0.14);
+    --red: #ef4444;
+    --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-panel);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    overflow: hidden;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    flex: none;
+  }
+  .file-name {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .file-path {
+    color: var(--text-muted);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 1;
+  }
+  .tabs { display: flex; gap: 2px; background: var(--bg-panel); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 2px; }
+  .tab {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    padding: 3px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .tab:hover { color: var(--text-primary); background: var(--bg-hover); }
+  .tab.active { color: var(--accent); background: var(--accent-soft); }
+  .btn {
+    appearance: none;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-panel);
+    color: var(--text-secondary);
+    font: inherit;
+    padding: 3px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover { color: var(--text-primary); background: var(--bg-hover); }
+  .content { flex: 1; min-height: 0; position: relative; }
+  iframe.preview {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: #fff;
+  }
+  pre.source {
+    margin: 0;
+    height: 100%;
+    overflow: auto;
+    padding: 12px 16px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.55;
+    white-space: pre;
+    color: var(--text-primary);
+  }
+  .placeholder {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: var(--text-muted);
+    text-align: center;
+    padding: 24px;
+  }
+  .placeholder strong { color: var(--text-secondary); font-weight: 600; }
+  .error { color: var(--red); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <span class="file-name" id="file-name">HTML Viewer</span>
+    <span class="file-path" id="file-path"></span>
+    <div class="tabs">
+      <button class="tab active" id="tab-render" data-mode="render">Preview</button>
+      <button class="tab" id="tab-source" data-mode="source">Source</button>
+    </div>
+    <button class="btn" id="btn-reload" title="Reload from disk">Reload</button>
+    <button class="btn" id="btn-edit" title="Open in the Workshop code editor">Edit</button>
+  </div>
+  <div class="content">
+    <div class="placeholder" id="placeholder"><strong>HTML Viewer</strong><span>Open an HTML file from the Workshop Explorer.</span></div>
+    <iframe class="preview hidden" id="preview" title="HTML preview"
+      sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>
+    <pre class="source hidden" id="source"></pre>
+  </div>
+<script>
+(function () {
+  "use strict";
+
+  var params = new URLSearchParams(window.location.search);
+  var filePath = params.get("file") || "";
+  var mode = "render";
+  var content = null;
+
+  var els = {
+    fileName: document.getElementById("file-name"),
+    filePath: document.getElementById("file-path"),
+    preview: document.getElementById("preview"),
+    source: document.getElementById("source"),
+    placeholder: document.getElementById("placeholder"),
+    tabRender: document.getElementById("tab-render"),
+    tabSource: document.getElementById("tab-source"),
+    reload: document.getElementById("btn-reload"),
+    edit: document.getElementById("btn-edit")
+  };
+
+  var rpcSeq = 0;
+  var pending = new Map();
+
+  function rpc(method, rpcParams) {
+    return new Promise(function (resolve, reject) {
+      var id = "html-viewer-" + (++rpcSeq);
+      pending.set(id, { resolve: resolve, reject: reject });
+      window.parent.postMessage({ jsonrpc: "2.0", id: id, method: method, params: rpcParams || {} }, "*");
+    });
+  }
+
+  function reply(id, result, error) {
+    if (id === undefined) return;
+    window.parent.postMessage(
+      error
+        ? { jsonrpc: "2.0", id: id, error: { code: -32000, message: error } }
+        : { jsonrpc: "2.0", id: id, result: result },
+      "*"
+    );
+  }
+
+  function setMode(next) {
+    mode = next === "source" ? "source" : "render";
+    els.tabRender.classList.toggle("active", mode === "render");
+    els.tabSource.classList.toggle("active", mode === "source");
+    renderContent();
+    return { mode: mode };
+  }
+
+  function renderContent() {
+    var hasFile = content !== null;
+    els.preview.classList.toggle("hidden", !hasFile || mode !== "render");
+    els.source.classList.toggle("hidden", !hasFile || mode !== "source");
+    els.placeholder.classList.toggle("hidden", hasFile);
+    if (!hasFile) return;
+    if (mode === "render") {
+      els.preview.srcdoc = content;
+    } else {
+      els.source.textContent = content;
+    }
+  }
+
+  function showError(message) {
+    content = null;
+    els.placeholder.classList.remove("hidden");
+    els.placeholder.innerHTML = "";
+    var strong = document.createElement("strong");
+    strong.textContent = "Could not load file";
+    var span = document.createElement("span");
+    span.className = "error";
+    span.textContent = message;
+    els.placeholder.appendChild(strong);
+    els.placeholder.appendChild(span);
+    els.preview.classList.add("hidden");
+    els.source.classList.add("hidden");
+  }
+
+  function load() {
+    if (!filePath) return Promise.resolve();
+    return rpc("workshop.fs.read", { path: filePath }).then(function (res) {
+      if (!res || res.binary || typeof res.content !== "string") {
+        showError("File is binary or unreadable as text.");
+        return;
+      }
+      content = res.content;
+      els.fileName.textContent = res.name || filePath.split("/").pop();
+      els.filePath.textContent = filePath;
+      document.title = (res.name || "HTML Viewer") + " - HTML Viewer";
+      renderContent();
+      rpc("workshop.setContext", {
+        title: res.name || filePath,
+        filePath: filePath,
+        summary: "HTML preview (" + mode + ")"
+      }).catch(function () {});
+    }).catch(function (err) {
+      showError(err && err.message ? err.message : String(err));
+    });
+  }
+
+  function handleAction(method, actionParams) {
+    switch (method) {
+      case "reload":
+        load();
+        return { ok: true };
+      case "set_mode":
+        return setMode(actionParams.mode);
+      default:
+        throw new Error("Unknown action: " + method);
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent) return;
+    var msg = event.data;
+    if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+
+    if (msg.id !== undefined && !msg.method) {
+      var entry = pending.get(String(msg.id));
+      if (!entry) return;
+      pending.delete(String(msg.id));
+      if (msg.error) entry.reject(new Error(msg.error.message || "Host error"));
+      else entry.resolve(msg.result);
+      return;
+    }
+
+    if (msg.method) {
+      try {
+        reply(msg.id, handleAction(msg.method, msg.params || {}));
+      } catch (err) {
+        reply(msg.id, undefined, err && err.message ? err.message : String(err));
+      }
+    }
+  });
+
+  els.tabRender.addEventListener("click", function () { setMode("render"); });
+  els.tabSource.addEventListener("click", function () { setMode("source"); });
+  els.reload.addEventListener("click", function () { load(); });
+  els.edit.addEventListener("click", function () {
+    if (!filePath) return;
+    rpc("workshop.openFile", { path: filePath, pluginId: "workshop" });
+  });
+
+  els.fileName.textContent = filePath ? filePath.split("/").pop() : "HTML Viewer";
+  els.filePath.textContent = filePath;
+  els.edit.disabled = !filePath;
+  els.reload.disabled = !filePath;
+  load();
+})();
+</script>
+</body>
+</html>

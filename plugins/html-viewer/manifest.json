@@ -1,0 +1,16 @@
+{
+  "id": "html-viewer",
+  "name": "HTML Viewer",
+  "shortName": "HTML",
+  "description": "Renders HTML files as a live preview with a source view toggle.",
+  "icon": "code",
+  "kind": "iframe",
+  "entry": "index.html",
+  "order": 5,
+  "fileExtensions": [".html", ".htm"],
+  "permissions": ["fs:read"],
+  "agentActions": [
+    { "name": "reload", "description": "Reload the open HTML file from disk" },
+    { "name": "set_mode", "description": "Switch view mode (params: {mode: 'render' | 'source'})" }
+  ]
+}
