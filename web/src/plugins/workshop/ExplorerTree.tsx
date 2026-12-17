@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import {
+  ArrowUpRight,
   Box,
   CheckSquare,
   ChevronDown,
@@ -27,7 +28,9 @@ import {
   isImagePath,
   isMarkdownPath,
   isYamlPath,
+  parentDirOf,
   type Section,
+  SECTION_DEFAULT_DIRS,
   type TreeMode,
   type VirtualYamlItem,
 } from "./types";
@@ -41,6 +44,7 @@ interface ExplorerTreeProps {
   expandedKeys: Set<string>;
   onToggleExpand: (key: string) => void;
   onSelect: (sel: ExplorerSelection) => void;
+  onFocusDir?: (dir: string | null) => void;
   bySpecFile: Map<string, VirtualYamlItem[]>;
   singleEntityBySpecFile: Map<string, { entityKind: EntityKind; id: string; name: string }>;
   projectByDir: Map<string, Record<string, any>>;
@@ -115,6 +119,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
   expandedKeys,
   onToggleExpand,
   onSelect,
+  onFocusDir,
   bySpecFile,
   singleEntityBySpecFile,
   projectByDir,
@@ -210,23 +215,34 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
           <div
             className={`tree-row ${selected ? "selected" : ""}`}
             style={{ paddingLeft: 8 + depth * 14 }}
+            title={`${proj ? `${proj.id} · ${proj.title || proj.name}` : node.path} (right-click or ↗ to open tab)`}
             onClick={() => {
+              onToggleExpand(key);
+              onFocusDir?.(node.path);
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
               onSelect(dirTarget);
-              if (!expandedKeys.has(key)) onToggleExpand(key);
             }}
           >
-            <span
-              className="tree-chevron"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleExpand(key);
-              }}
-            >
+            <span className="tree-chevron">
               {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
             </span>
             {isOpen ? <FolderOpen size={14} color="var(--accent)" /> : <Folder size={14} />}
             {proj && <span className="tree-id-pill">{proj.id}</span>}
             <span className="tree-row-label">{proj ? proj.title || proj.name : node.name}</span>
+            <button
+              type="button"
+              className="tree-open-btn"
+              title={proj ? `Open ${proj.id} overview in tab (or right-click)` : `Open /${node.path} overview in tab (or right-click)`}
+              aria-label={`Open ${proj ? proj.id : node.name} in tab`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect(dirTarget);
+              }}
+            >
+              <ArrowUpRight size={13} />
+            </button>
           </div>
           {isOpen && (node.children || []).map((child) => renderFsNode(child, depth + 1))}
         </div>
@@ -251,17 +267,26 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
         <div
           className={`tree-row ${selected ? "selected" : ""}`}
           style={{ paddingLeft: (isMultiYaml ? 8 : 22) + depth * 14 }}
-          title={node.path}
-          onClick={() => onSelect(fileTarget)}
+          title={isMultiYaml ? `${node.path} (right-click or ↗ to open tab)` : node.path}
+          onClick={() => {
+            if (isMultiYaml) {
+              onToggleExpand(key);
+              onFocusDir?.(parentDirOf(node.path));
+            } else {
+              onSelect(fileTarget);
+            }
+          }}
+          onContextMenu={
+            isMultiYaml
+              ? (e) => {
+                  e.preventDefault();
+                  onSelect(fileTarget);
+                }
+              : undefined
+          }
         >
           {isMultiYaml && (
-            <span
-              className="tree-chevron"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleExpand(key);
-              }}
-            >
+            <span className="tree-chevron">
               {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
             </span>
           )}
@@ -272,6 +297,20 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
           </span>
           {isMultiYaml && <span className="tree-count-pill">{virtualItems!.length}</span>}
           {isGitDirty && <span className="tree-git-dot" title="Modified in Git" />}
+          {isMultiYaml && (
+            <button
+              type="button"
+              className="tree-open-btn"
+              title={`Open ${node.name} in tab (or right-click)`}
+              aria-label={`Open ${node.name} in tab`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect(fileTarget);
+              }}
+            >
+              <ArrowUpRight size={13} />
+            </button>
+          )}
         </div>
         {isMultiYaml && isOpen && renderVirtualChildren(node.path, virtualItems!, depth + 2)}
       </div>
@@ -293,23 +332,34 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
         <div
           id={`ws-tree-section-${section}`}
           className={`tree-row tree-row-section ${selected ? "selected" : ""}`}
+          title={`${label} (right-click or ↗ to open overview tab)`}
           onClick={() => {
+            onToggleExpand(key);
+            onFocusDir?.(SECTION_DEFAULT_DIRS[section]);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
             onSelect({ kind: "section", section });
-            if (!expandedKeys.has(key)) onToggleExpand(key);
           }}
         >
-          <span
-            className="tree-chevron"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleExpand(key);
-            }}
-          >
+          <span className="tree-chevron">
             {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
           </span>
           <Icon size={14} />
           <span className="tree-row-label">{label}</span>
           {count !== undefined && <span className="tree-count-pill">{count}</span>}
+          <button
+            type="button"
+            className="tree-open-btn"
+            title={`Open ${label} overview in tab (or right-click)`}
+            aria-label={`Open ${label} overview in tab`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect({ kind: "section", section });
+            }}
+          >
+            <ArrowUpRight size={13} />
+          </button>
         </div>
         {isOpen && <div className="tree-section-children">{children}</div>}
       </div>
@@ -388,23 +438,43 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                       <div
                         className={`tree-row ${selected ? "selected" : ""}`}
                         style={{ paddingLeft: 18 }}
-                        title={`${p.id} · ${p.title || p.name}`}
+                        title={
+                          hasChildren
+                            ? `${p.id} · ${p.title || p.name} (right-click or ↗ to open overview tab)`
+                            : `${p.id} · ${p.title || p.name}`
+                        }
                         onClick={() => {
+                          if (hasChildren) {
+                            onToggleExpand(key);
+                            if (p.dir_path) onFocusDir?.(p.dir_path);
+                          } else {
+                            onSelect(target);
+                          }
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
                           onSelect(target);
-                          if (hasChildren && !expandedKeys.has(key)) onToggleExpand(key);
                         }}
                       >
-                        <span
-                          className="tree-chevron"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (hasChildren) onToggleExpand(key);
-                          }}
-                        >
+                        <span className="tree-chevron">
                           {hasChildren ? (isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />) : <span style={{ width: 13 }} />}
                         </span>
                         <span className="tree-id-pill">{p.id}</span>
                         <span className="tree-row-label">{p.title || p.name}</span>
+                        {hasChildren && (
+                          <button
+                            type="button"
+                            className="tree-open-btn"
+                            title={`Open ${p.id} overview in tab (or right-click)`}
+                            aria-label={`Open ${p.id} overview in tab`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelect(target);
+                            }}
+                          >
+                            <ArrowUpRight size={13} />
+                          </button>
+                        )}
                       </div>
                       {isOpen &&
                         dirNode?.children?.map((child) => renderFsNode(child, 2))}
@@ -472,16 +542,17 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                       <div
                         className={`tree-row ${selected ? "selected" : ""}`}
                         style={{ paddingLeft: 18 }}
-                        title={`${grp.specFile} — ${grp.domain}`}
-                        onClick={() => onSelect(target)}
+                        title={`${grp.specFile} — ${grp.domain} (right-click or ↗ to open tab)`}
+                        onClick={() => {
+                          onToggleExpand(key);
+                          onFocusDir?.(parentDirOf(grp.specFile));
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          onSelect(target);
+                        }}
                       >
-                        <span
-                          className="tree-chevron"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleExpand(key);
-                          }}
-                        >
+                        <span className="tree-chevron">
                           {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                         </span>
                         <ListTree size={13} color="var(--accent)" />
@@ -490,6 +561,18 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                         </span>
                         <span className="tree-count-pill">{grp.items.length}</span>
                         {dirty && <span className="tree-git-dot" title="Modified in Git" />}
+                        <button
+                          type="button"
+                          className="tree-open-btn"
+                          title={`Open ${grp.label} in tab (or right-click)`}
+                          aria-label={`Open ${grp.label} in tab`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelect(target);
+                          }}
+                        >
+                          <ArrowUpRight size={13} />
+                        </button>
                       </div>
                       {isOpen && renderVirtualChildren(grp.specFile, grp.items, 3)}
                     </div>
@@ -522,16 +605,17 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                       <div
                         className={`tree-row ${selected ? "selected" : ""}`}
                         style={{ paddingLeft: 18 }}
-                        title={grp.specFile}
-                        onClick={() => onSelect(target)}
+                        title={`${grp.specFile} (right-click or ↗ to open tab)`}
+                        onClick={() => {
+                          onToggleExpand(key);
+                          onFocusDir?.(parentDirOf(grp.specFile));
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          onSelect(target);
+                        }}
                       >
-                        <span
-                          className="tree-chevron"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleExpand(key);
-                          }}
-                        >
+                        <span className="tree-chevron">
                           {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                         </span>
                         <ListTree size={13} color="var(--accent)" />
@@ -540,6 +624,18 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                         </span>
                         <span className="tree-count-pill">{grp.items.length}</span>
                         {dirty && <span className="tree-git-dot" title="Modified in Git" />}
+                        <button
+                          type="button"
+                          className="tree-open-btn"
+                          title={`Open ${grp.label} in tab (or right-click)`}
+                          aria-label={`Open ${grp.label} in tab`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelect(target);
+                          }}
+                        >
+                          <ArrowUpRight size={13} />
+                        </button>
                       </div>
                       {isOpen && renderVirtualChildren(grp.specFile, grp.items, 3)}
                     </div>

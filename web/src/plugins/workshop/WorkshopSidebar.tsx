@@ -43,6 +43,7 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
     toggleExpand,
     activeSelection,
     targetDir,
+    setFocusedDir,
     bySpecFile,
     singleEntityBySpecFile,
     projectByDir,
@@ -147,6 +148,7 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
         expandedKeys={expandedKeys}
         onToggleExpand={toggleExpand}
         onSelect={(sel) => openSelection(sel)}
+        onFocusDir={setFocusedDir}
         bySpecFile={bySpecFile}
         singleEntityBySpecFile={singleEntityBySpecFile}
         projectByDir={projectByDir}

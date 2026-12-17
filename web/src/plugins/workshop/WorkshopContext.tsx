@@ -47,6 +47,7 @@ interface WorkshopContextValue {
   expandAncestors: (path: string, extraKeys?: string[]) => void;
   activeSelection: ExplorerSelection;
   targetDir: string;
+  setFocusedDir: (dir: string | null) => void;
   bySpecFile: Map<string, VirtualYamlItem[]>;
   singleEntityBySpecFile: Map<string, { entityKind: EntityKind; id: string; name: string }>;
   projectByDir: Map<string, Record<string, any>>;
@@ -126,6 +127,12 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
     kind: "section",
     section: "projects",
   });
+  const [focusedDir, setFocusedDir] = useState<string | null>(null);
+
+  // Reset manual tree-folder targetDir override whenever the user switches to a different editor tab
+  useEffect(() => {
+    setFocusedDir(null);
+  }, [activePanel?.panelId]);
 
   // Git modal state
   const [gitModal, setGitModal] = useState<{ diff: string } | null>(null);
@@ -214,6 +221,7 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
 
   // Derive target directory for New File / New Folder / Upload in the sidebar
   const targetDir = useMemo(() => {
+    if (focusedDir !== null) return focusedDir;
     switch (activeSelection.kind) {
       case "section":
         return SECTION_DEFAULT_DIRS[activeSelection.section];
@@ -241,7 +249,7 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
         return specFile ? parentDirOf(specFile) : "specs";
       }
     }
-  }, [activeSelection, inventory]);
+  }, [focusedDir, activeSelection, inventory]);
 
   const toggleExpand = useCallback((key: string) => {
     setExpandedKeys((prev) => {
@@ -307,6 +315,7 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
 
   const openSelection = useCallback(
     (sel: ExplorerSelection, opts?: { viewMode?: ViewMode; forceEdit?: boolean; position?: string }) => {
+      setFocusedDir(null);
       setLastSelection(sel);
       expandForSelection(sel);
 
@@ -638,6 +647,7 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
       expandAncestors,
       activeSelection,
       targetDir,
+      setFocusedDir,
       bySpecFile,
       singleEntityBySpecFile,
       projectByDir,

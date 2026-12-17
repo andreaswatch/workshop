@@ -1072,6 +1072,40 @@ pre,
   white-space: nowrap;
 }
 
+.tree-open-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.tree-row:hover .tree-open-btn,
+.tree-row:focus-within .tree-open-btn,
+.tree-row.selected .tree-open-btn {
+  opacity: 1;
+}
+
+.tree-open-btn:hover {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+
+@media (hover: none) {
+  .tree-open-btn {
+    opacity: 0.72;
+  }
+}
+
 .tree-footer {
   padding: 6px 8px;
   border-top: 1px solid var(--border-subtle);
