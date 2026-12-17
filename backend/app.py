@@ -30,6 +30,7 @@ from backend.solidcraft import (
     solidcraft_target_dir,
     update_solidcraft_web,
 )
+from backend.voice import create_voice_router
 
 mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("application/javascript", ".mjs")
@@ -79,6 +80,7 @@ def create_app(
     app.include_router(create_fs_router(get_data_dir, on_fs_change=on_fs_change))
     app.include_router(create_plugins_router(get_data_dir))
     app.include_router(create_bridge_router(hub))
+    app.include_router(create_voice_router(get_data_dir))
 
     @app.get("/api/config")
     def api_config() -> dict:

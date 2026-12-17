@@ -918,7 +918,7 @@ export const FileRichPreview: React.FC<FileRichPreviewProps> = ({
         <div className="project-section">
           <h3>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <CheckSquare size={14} color="#4ade80" /> Checklist ({tasks.filter((t) => t.checked).length}/{tasks.length})
+              <CheckSquare size={14} color="var(--green)" /> Checklist ({tasks.filter((t) => t.checked).length}/{tasks.length})
             </span>
             <button className="btn btn-ghost" style={{ padding: "2px 8px", fontSize: 11.5 }} onClick={onEditSource}>
               <FileCode2 size={12} /> Edit Markdown

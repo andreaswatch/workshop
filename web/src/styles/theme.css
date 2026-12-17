@@ -25,8 +25,48 @@
   --radius-md: 10px;
   --radius-lg: 14px;
   --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.65);
+  --bg-iframe: #0f1115;
+  --bg-iframe-cad: #0a0d12;
+  --backdrop: rgba(5, 8, 13, 0.72);
+  --drop-column: rgba(5, 8, 13, 0.55);
+  --drop-zone: rgba(18, 24, 34, 0.7);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.22);
+  --scrollbar-thumb-hover: rgba(148, 163, 184, 0.36);
   --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #f4f6fa;
+  --bg-rail: #eef1f6;
+  --bg-panel: #ffffff;
+  --bg-elevated: #f1f4f9;
+  --bg-hover: #e2e8f1;
+  --border-subtle: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.24);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #0284c7;
+  --accent-strong: #0369a1;
+  --accent-soft: rgba(2, 132, 199, 0.12);
+  --green: #16a34a;
+  --green-soft: rgba(22, 163, 74, 0.14);
+  --amber: #d97706;
+  --amber-soft: rgba(217, 119, 6, 0.14);
+  --red: #dc2626;
+  --red-soft: rgba(220, 38, 38, 0.12);
+  --blue: #2563eb;
+  --blue-soft: rgba(37, 99, 235, 0.12);
+  --shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.22);
+  --bg-iframe: #e2e8f0;
+  --bg-iframe-cad: #e2e8f0;
+  --backdrop: rgba(15, 23, 42, 0.32);
+  --drop-column: rgba(241, 244, 249, 0.7);
+  --drop-zone: rgba(255, 255, 255, 0.8);
+  --scrollbar-thumb: rgba(15, 23, 42, 0.2);
+  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.34);
 }
 
 *,
@@ -84,11 +124,11 @@ pre,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: var(--scrollbar-thumb);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.36);
+  background: var(--scrollbar-thumb-hover);
 }
 
 /* ============================================================================
@@ -124,6 +164,17 @@ pre,
   padding: 10px 6px;
   gap: 6px;
   z-index: 20;
+}
+
+.ws-rail-right {
+  border-right: 0;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.ws-rail-right .ws-rail-btn.active::before {
+  left: auto;
+  right: -7px;
+  border-radius: 3px 0 0 3px;
 }
 
 .ws-rail-brand {
@@ -417,7 +468,7 @@ pre,
   flex: 1;
   min-height: 0;
   position: relative;
-  background: #0f1115;
+  background: var(--bg-iframe);
 }
 
 .ws-ai-iframe {
@@ -426,6 +477,79 @@ pre,
   border: 0;
   display: block;
 }
+
+.ws-voice-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-rail);
+  flex-shrink: 0;
+}
+
+.ws-voice-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 9px;
+  outline: none;
+}
+
+.ws-voice-input:focus {
+  border-color: var(--accent);
+}
+
+.ws-voice-input::placeholder {
+  color: var(--text-muted);
+}
+
+.ws-voice-bar .btn-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.ws-voice-lang {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11px;
+  padding: 6px 2px 6px 6px;
+  outline: none;
+  flex-shrink: 0;
+}
+
+.ws-voice-listening {
+  color: var(--red);
+  animation: ws-voice-pulse 1.4s ease-in-out infinite;
+}
+
+.ws-voice-speaking {
+  color: var(--accent);
+}
+
+@keyframes ws-voice-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.ws-voice-status {
+  font-size: 11px;
+  color: var(--text-muted);
+  max-width: 38%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 
 /* ============================================================================
    Mobile Layout (< 768px)
@@ -1363,7 +1487,7 @@ pre,
   flex: 1;
   min-height: 0;
   position: relative;
-  background: #0a0d12;
+  background: var(--bg-iframe-cad);
 }
 
 .sc-iframe {
@@ -1377,7 +1501,7 @@ pre,
 .ws-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(5, 8, 13, 0.72);
+  background: var(--backdrop);
   backdrop-filter: blur(4px);
   display: grid;
   place-items: center;
@@ -1535,44 +1659,6 @@ pre,
   color: var(--accent);
 }
 
-.ws-sidebar-dock-tabs {
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  padding: 4px 6px 0;
-  background: var(--bg-canvas);
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-
-.ws-sidebar-dock-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: 7px 7px 0 0;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: grab;
-  touch-action: none;
-}
-
-.ws-sidebar-dock-tab:hover {
-  color: var(--text-primary);
-  background: var(--bg-elevated);
-}
-
-.ws-sidebar-dock-tab.active {
-  color: var(--text-primary);
-  background: var(--bg-rail);
-  border-color: var(--border-subtle);
-  box-shadow: inset 0 2px 0 var(--accent);
-}
-
 /* Drag & drop overlay */
 .ws-sidebar-drop-layer {
   position: fixed;
@@ -1590,7 +1676,7 @@ pre,
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  background: rgba(5, 8, 13, 0.55);
+  background: var(--drop-column);
   backdrop-filter: blur(2px);
 }
 
@@ -1608,7 +1694,7 @@ pre,
   place-items: center;
   border: 2px dashed var(--border-strong);
   border-radius: var(--radius-lg);
-  background: rgba(18, 24, 34, 0.7);
+  background: var(--drop-zone);
   transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
 }
 
@@ -1725,4 +1811,33 @@ pre,
 
 .ws-sidebar.side-right.collapsed-desktop {
   border-left: 0;
+}
+
+/* ============================================================================
+   Light Theme Refinements
+   ============================================================================ */
+
+:root[data-theme="light"] .badge-ok {
+  color: #15803d;
+}
+
+:root[data-theme="light"] .badge-warn {
+  color: #b45309;
+}
+
+:root[data-theme="light"] .badge-info {
+  color: #1d4ed8;
+}
+
+:root[data-theme="light"] .badge-err,
+:root[data-theme="light"] .btn-danger {
+  color: #b91c1c;
+}
+
+:root[data-theme="light"] .ws-toast {
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+}
+
+:root[data-theme="light"] .ws-sidebar-drag-ghost {
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.2);
 }

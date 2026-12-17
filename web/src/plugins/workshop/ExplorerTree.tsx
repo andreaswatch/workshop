@@ -58,10 +58,10 @@ function fileIconFor(path: string, isMultiYaml: boolean) {
   if (isCadPath(path)) return <Box size={13} color="var(--accent)" />;
   if (isImagePath(path)) return <ImageIcon size={13} color="#a78bfa" />;
   if (isMultiYaml) return <ListTree size={13} color="var(--accent)" />;
-  if (isYamlPath(path)) return <FileCode2 size={13} color="#38bdf8" />;
+  if (isYamlPath(path)) return <FileCode2 size={13} color="var(--accent)" />;
   if (isMarkdownPath(path)) {
     return path.toLowerCase().endsWith("tasks.md") ? (
-      <CheckSquare size={13} color="#4ade80" />
+      <CheckSquare size={13} color="var(--green)" />
     ) : (
       <FileText size={13} color="var(--text-secondary)" />
     );

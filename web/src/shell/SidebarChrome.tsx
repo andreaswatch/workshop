@@ -48,59 +48,6 @@ export const SidebarIcon: React.FC<{ id: SidebarId; size?: number; color?: strin
   return <Bot size={size} color={color} />;
 };
 
-interface SidebarDockTabsProps {
-  side: SidebarSide;
-  peers: SidebarId[];
-  activeId: SidebarId;
-  onSelect: (id: SidebarId) => void;
-  onStartDrag: (id: SidebarId, e: React.PointerEvent) => void;
-  onOpenContextMenu: (id: SidebarId, e: React.MouseEvent) => void;
-}
-
-/**
- * Shown at the top of a desktop sidebar when 2+ sidebars are docked on the same side.
- * Lets the user switch between docked sidebars or drag any tab back to the opposite side.
- */
-export const SidebarDockTabs: React.FC<SidebarDockTabsProps> = ({
-  side,
-  peers,
-  activeId,
-  onSelect,
-  onStartDrag,
-  onOpenContextMenu,
-}) => {
-  if (peers.length <= 1) return null;
-
-  return (
-    <div
-      className="ws-sidebar-dock-tabs"
-      role="tablist"
-      aria-label={`${side === "left" ? "Left" : "Right"} docked sidebars`}
-    >
-      {peers.map((peerId) => {
-        const def = SIDEBAR_BY_ID[peerId];
-        const isActive = peerId === activeId;
-        return (
-          <button
-            key={peerId}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            className={`ws-sidebar-dock-tab ${isActive ? "active" : ""}`}
-            title={`${def.title} — click to switch, drag to move to ${side === "left" ? "right" : "left"}, right-click for options`}
-            onClick={() => onSelect(peerId)}
-            onPointerDown={(e) => onStartDrag(peerId, e)}
-            onContextMenu={(e) => onOpenContextMenu(peerId, e)}
-          >
-            <SidebarIcon id={peerId} size={13} color={peerId === "explorer" && isActive ? "var(--accent)" : undefined} />
-            <span>{def.shortTitle}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-};
-
 interface SidebarDragOverlayProps {
   drag: SidebarDragState;
   layout: SidebarLayoutState;

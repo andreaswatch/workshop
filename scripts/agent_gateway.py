@@ -554,7 +554,13 @@ def make_handler(
         if target.startswith("/__open"):
             if not HUB_TOKEN:
                 return await respond(cw, "503 Service Unavailable", b"Hub is starting, reload in a few seconds.", "text/plain")
-            return await respond(cw, "303 See Other", b"", extra=(f"Location: /?hostTheme=dark#t={HUB_TOKEN}",))
+            host_theme = "dark"
+            query = target.partition("?")[2]
+            for part in query.split("&"):
+                key, _, value = part.partition("=")
+                if key == "hostTheme" and value in ("dark", "light"):
+                    host_theme = value
+            return await respond(cw, "303 See Other", b"", extra=(f"Location: /?hostTheme={host_theme}#t={HUB_TOKEN}",))
 
         to_webui = is_webui_request(target, hd, webui_port)
         upstream_port = webui_port if to_webui else hub_port

@@ -12,7 +12,6 @@ import {
   Upload,
   Wrench,
 } from "lucide-react";
-import { SidebarDockTabs } from "../../shell/SidebarChrome";
 import type { SidebarId, SidebarSide } from "../../shell/sidebarLayout";
 import { ExplorerTree } from "./ExplorerTree";
 import { useWorkshop } from "./WorkshopContext";
@@ -22,11 +21,9 @@ interface WorkshopSidebarProps {
   open: boolean;
   width: number;
   side?: SidebarSide;
-  dockPeers?: SidebarId[];
   hasOppositeSidebar?: boolean;
   draggingResizer?: boolean;
   onCollapse: () => void;
-  onSelectDockTab?: (id: SidebarId) => void;
   onSwapWithOpposite?: () => void;
   onMoveToOpposite?: () => void;
   onStartDrag?: (id: SidebarId, e: React.PointerEvent) => void;
@@ -42,11 +39,9 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
   open,
   width,
   side = "left",
-  dockPeers = ["explorer"],
   hasOppositeSidebar = true,
   draggingResizer = false,
   onCollapse,
-  onSelectDockTab,
   onSwapWithOpposite,
   onMoveToOpposite,
   onStartDrag,
@@ -105,17 +100,6 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
       }
       aria-label="Workshop Explorer Sidebar"
     >
-      {!isMobile && onSelectDockTab && onStartDrag && onOpenContextMenu && (
-        <SidebarDockTabs
-          side={side}
-          peers={dockPeers}
-          activeId="explorer"
-          onSelect={onSelectDockTab}
-          onStartDrag={onStartDrag}
-          onOpenContextMenu={onOpenContextMenu}
-        />
-      )}
-
       {/* Sidebar Header (36px height on desktop to align with Dockview tab bar & sibling sidebar) */}
       <div
         className="ws-sidebar-header"

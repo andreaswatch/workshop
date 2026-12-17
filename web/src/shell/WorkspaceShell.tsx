@@ -17,6 +17,8 @@ import {
   Puzzle,
   RefreshCw,
   RotateCcw,
+  Sun,
+  Moon,
   Terminal,
   Wrench,
   X,
@@ -52,7 +54,6 @@ import {
   moveSidebarToSide,
   openSidebarInLayout,
   saveSidebarLayout,
-  selectSidebarOnSide,
   SIDEBAR_BY_ID,
   type SidebarId,
   type SidebarLayoutState,
@@ -61,6 +62,7 @@ import {
   swapSidebarWithOpposite,
   toggleSidebarInLayout,
 } from "./sidebarLayout";
+import { applyTheme, getTheme, type Theme } from "./theme";
 import { useBridge, type BridgeStatePayload } from "./useBridge";
 
 interface ToastItem {
@@ -229,6 +231,12 @@ function resolveDesiredPanelId(
 
 export const WorkspaceShell: React.FC = () => {
   const isMobile = useIsMobile();
+  const [theme, setThemeState] = useState<Theme>(() => getTheme());
+  const toggleTheme = useCallback(() => {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    applyTheme(next);
+    setThemeState(next);
+  }, [theme]);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [plugins, setPlugins] = useState<PluginManifest[]>(FALLBACK_PLUGINS);
 
@@ -530,13 +538,6 @@ export const WorkspaceShell: React.FC = () => {
   const handleCollapseSide = useCallback((side: SidebarSide) => {
     setSidebarLayout((cur) => collapseSideInLayout(cur, side));
   }, []);
-
-  const handleSelectDockTab = useCallback(
-    (side: SidebarSide, id: SidebarId) => {
-      updateSidebarLayoutInstant((cur) => selectSidebarOnSide(cur, side, id));
-    },
-    [updateSidebarLayoutInstant]
-  );
 
   const handleSwapSides = useCallback(() => {
     updateSidebarLayoutInstant((cur) => swapSidebarSides(cur));
@@ -1091,8 +1092,6 @@ export const WorkspaceShell: React.FC = () => {
     });
   };
 
-  const editorPlugins = useMemo(() => plugins.filter((p) => p.id !== "workshop"), [plugins]);
-
   const activeContextLabel = activePanel
     ? activePanel.filePath
       ? `${activePlugin?.shortName || activePanel.pluginId} · ${activePanel.filePath.split("/").pop()}`
@@ -1101,9 +1100,6 @@ export const WorkspaceShell: React.FC = () => {
 
   const isDraggingAnyResizer = draggingSideResizer !== null;
 
-  const explorerPeers = getSidebarsOnSide(sidebarLayout, explorerSide);
-  const aiPeers = getSidebarsOnSide(sidebarLayout, aiSide);
-  const opencodePeers = getSidebarsOnSide(sidebarLayout, opencodeSide);
   const explorerHasOpposite = getSidebarsOnSide(sidebarLayout, getOppositeSide(explorerSide)).length > 0;
   const aiHasOpposite = getSidebarsOnSide(sidebarLayout, getOppositeSide(aiSide)).length > 0;
   const opencodeHasOpposite = getSidebarsOnSide(sidebarLayout, getOppositeSide(opencodeSide)).length > 0;
@@ -1122,62 +1118,62 @@ export const WorkspaceShell: React.FC = () => {
     );
   };
 
-  const handleMobileAfterNavigate = useCallback(() => {
-    if (isMobile) {
-      setMobileShowExplorer(false);
-      setMobileAiOpen(false);
-    }
-  }, [isMobile]);
-
-  return (
-    <WorkshopProvider
-      host={hostBridge}
-      plugins={plugins}
-      activePanel={activePanel}
-      onAfterNavigate={handleMobileAfterNavigate}
-    >
-      <div
-        ref={shellRef}
-        className={`ws-shell ${isDraggingAnyResizer ? "is-dragging" : ""} ${sidebarDrag ? "is-sidebar-dragging" : ""} ${suppressSidebarTransition ? "no-sidebar-transition" : ""}`}
+  const renderSidebarRail = (side: SidebarSide) => {
+    const isLeft = side === "left";
+    const docked = getSidebarsOnSide(sidebarLayout, side);
+    if (!isLeft && docked.length === 0) return null;
+    return (
+      <nav
+        className={`ws-rail ${isLeft ? "" : "ws-rail-right"}`}
+        style={isLeft ? undefined : { order: 40 }}
+        aria-label={`${isLeft ? "Left" : "Right"} Sidebar Rail`}
       >
-        {/* Desktop Activity Rail */}
-        {!isMobile && (
-          <nav className="ws-rail" aria-label="Workshop Activity Rail">
-            <div className="ws-rail-brand" title="Workshop Web OS v2">
-              WS
-            </div>
+        {isLeft && (
+          <div className="ws-rail-brand" title="Workshop Web OS v2">
+            WS
+          </div>
+        )}
 
-            {/* Workshop Browser Sidebar Toggle */}
+        {/* Toggles for the sidebars docked on this side only */}
+        {docked.map((id) => {
+          const def = SIDEBAR_BY_ID[id];
+          const visible = isSidebarVisible(sidebarLayout, id);
+          return (
             <button
-              id="rail-toggle-explorer"
-              className={`ws-rail-btn ${explorerVisibleDesktop ? "active" : ""}`}
-              title={explorerVisibleDesktop ? "Collapse Workshop Explorer Sidebar" : "Open Workshop Explorer Sidebar"}
-              onClick={() => handleToggleSidebar("explorer")}
+              key={id}
+              id={`rail-toggle-${id}`}
+              className={`ws-rail-btn ${visible ? "active" : ""}`}
+              title={`${visible ? "Collapse" : "Open"} ${def.title} Sidebar`}
+              onClick={() => handleToggleSidebar(id)}
+              onContextMenu={(e) => handleOpenSidebarContextMenu(id, e)}
             >
-              <Wrench size={19} />
+              <SidebarIcon id={id} size={19} />
             </button>
+          );
+        })}
 
-            <div className="ws-rail-sep" />
-
-            {/* Editor Plugins (SolidCraft 3D & drop-in plugins) */}
-            {editorPlugins.map((p) => {
-              const isActive = activePanel?.pluginId === p.id;
-              return (
-                <button
-                  key={p.id}
-                  id={`rail-plugin-${p.id}`}
-                  className={`ws-rail-btn ${isActive ? "active" : ""}`}
-                  title={`${p.name}${p.description ? ` — ${p.description}` : ""}`}
-                  onClick={() => openPlugin(p.id)}
-                >
-                  <PluginIcon icon={p.icon} size={19} />
-                </button>
-              );
-            })}
-
+        {isLeft && (
+          <>
             <div className="ws-rail-spacer" />
             <div className="ws-rail-sep" />
 
+            {/* System utilities */}
+            <button
+              id="rail-toggle-theme"
+              className="ws-rail-btn"
+              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              onClick={toggleTheme}
+            >
+              {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
+            <button
+              id="rail-swap-sidebars"
+              className="ws-rail-btn"
+              title="Swap left and right sidebars"
+              onClick={handleSwapSides}
+            >
+              <ArrowLeftRight size={17} />
+            </button>
             <button
               id="rail-plugins-info"
               className="ws-rail-btn"
@@ -1203,34 +1199,32 @@ export const WorkspaceShell: React.FC = () => {
             >
               <RotateCcw size={17} />
             </button>
-            <button
-              id="rail-swap-sidebars"
-              className="ws-rail-btn"
-              title="Swap left and right sidebars"
-              onClick={handleSwapSides}
-            >
-              <ArrowLeftRight size={17} />
-            </button>
-            <button
-              id="rail-toggle-ai"
-              className={`ws-rail-btn ${aiVisibleDesktop ? "active" : ""}`}
-              title={aiVisibleDesktop ? "Collapse Antigravity AI Sidebar" : "Open Antigravity AI Sidebar"}
-              onClick={() => handleToggleSidebar("ai")}
-              onContextMenu={(e) => handleOpenSidebarContextMenu("ai", e)}
-            >
-              <Bot size={19} />
-            </button>
-            <button
-              id="rail-toggle-opencode"
-              className={`ws-rail-btn ${opencodeVisibleDesktop ? "active" : ""}`}
-              title={opencodeVisibleDesktop ? "Collapse OpenCode AI Sidebar" : "Open OpenCode AI Sidebar"}
-              onClick={() => handleToggleSidebar("opencode")}
-              onContextMenu={(e) => handleOpenSidebarContextMenu("opencode", e)}
-            >
-              <Terminal size={19} />
-            </button>
-          </nav>
+          </>
         )}
+      </nav>
+    );
+  };
+
+  const handleMobileAfterNavigate = useCallback(() => {
+    if (isMobile) {
+      setMobileShowExplorer(false);
+      setMobileAiOpen(false);
+    }
+  }, [isMobile]);
+
+  return (
+    <WorkshopProvider
+      host={hostBridge}
+      plugins={plugins}
+      activePanel={activePanel}
+      onAfterNavigate={handleMobileAfterNavigate}
+    >
+      <div
+        ref={shellRef}
+        className={`ws-shell ${isDraggingAnyResizer ? "is-dragging" : ""} ${sidebarDrag ? "is-sidebar-dragging" : ""} ${suppressSidebarTransition ? "no-sidebar-transition" : ""}`}
+      >
+        {/* Desktop Sidebar Rails: each side only manages its own docked sidebars */}
+        {!isMobile && renderSidebarRail("left")}
 
         {/* Desktop Workshop Explorer Sidebar (docks left or right) */}
         {!isMobile && (
@@ -1239,11 +1233,9 @@ export const WorkspaceShell: React.FC = () => {
             open={explorerVisibleDesktop}
             width={sidebarLayout.widths.explorer}
             side={explorerSide}
-            dockPeers={explorerPeers}
             hasOppositeSidebar={explorerHasOpposite}
             draggingResizer={draggingSideResizer === explorerSide || suppressSidebarTransition}
             onCollapse={() => handleCollapseSide(explorerSide)}
-            onSelectDockTab={(id) => handleSelectDockTab(explorerSide, id)}
             onSwapWithOpposite={() => handleSwapSidebarWithOpposite("explorer")}
             onMoveToOpposite={() => handleMoveSidebarToSide("explorer", getOppositeSide(explorerSide))}
             onStartDrag={handleStartSidebarDrag}
@@ -1271,6 +1263,13 @@ export const WorkspaceShell: React.FC = () => {
                   <span>{mobileShowExplorer ? "Workshop" : activePanel?.title || "Workshop OS"}</span>
                 </div>
                 <div className="plugin-toolbar-group">
+                  <button
+                    className="btn btn-ghost btn-icon"
+                    title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+                    onClick={toggleTheme}
+                  >
+                    {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+                  </button>
                   <button
                     className="btn btn-ghost btn-icon"
                     title="Plugins & System"
@@ -1372,25 +1371,6 @@ export const WorkspaceShell: React.FC = () => {
                     <span>Editor</span>
                   </button>
                 )}
-                {editorPlugins.slice(0, 2).map((p) => {
-                  const isActive = !mobileShowExplorer && activePanel?.pluginId === p.id && !mobileAiOpen && !mobileOpencodeOpen;
-                  return (
-                    <button
-                      key={p.id}
-                      id={`mobile-nav-${p.id}`}
-                      className={`ws-mobile-nav-btn ${isActive ? "active" : ""}`}
-                      onClick={() => {
-                        setMobileAiOpen(false);
-                        setMobileOpencodeOpen(false);
-                        setMobileShowExplorer(false);
-                        openPlugin(p.id);
-                      }}
-                    >
-                      <PluginIcon icon={p.icon} size={18} />
-                      <span>{p.shortName || p.name}</span>
-                    </button>
-                  );
-                })}
                 <button
                   id="mobile-nav-ai"
                   className={`ws-mobile-nav-btn ${mobileAiOpen ? "active" : ""}`}
@@ -1418,7 +1398,7 @@ export const WorkspaceShell: React.FC = () => {
           ) : (
             <div ref={dockHostRef} className="ws-dock-host">
               <DockviewReact
-                className="dockview-theme-workshop"
+                theme={{ name: "workshop", className: "dockview-theme-workshop" }}
                 defaultRenderer="always"
                 components={dockComponents}
                 watermarkComponent={WatermarkPanel}
@@ -1439,13 +1419,11 @@ export const WorkspaceShell: React.FC = () => {
           open={isMobile ? mobileAiOpen : aiVisibleDesktop}
           width={sidebarLayout.widths.ai}
           side={aiSide}
-          dockPeers={aiPeers}
           hasOppositeSidebar={aiHasOpposite}
           draggingResizer={draggingSideResizer === aiSide || suppressSidebarTransition}
           bridgeStatus={bridgeStatus}
           activeContextLabel={activeContextLabel}
           onClose={() => (isMobile ? setMobileAiOpen(false) : handleCollapseSide(aiSide))}
-          onSelectDockTab={(id) => handleSelectDockTab(aiSide, id)}
           onSwapWithOpposite={() => handleSwapSidebarWithOpposite("ai")}
           onMoveToOpposite={() => handleMoveSidebarToSide("ai", getOppositeSide(aiSide))}
           onStartDrag={handleStartSidebarDrag}
@@ -1459,18 +1437,18 @@ export const WorkspaceShell: React.FC = () => {
           open={isMobile ? mobileOpencodeOpen : opencodeVisibleDesktop}
           width={sidebarLayout.widths.opencode}
           side={opencodeSide}
-          dockPeers={opencodePeers}
           hasOppositeSidebar={opencodeHasOpposite}
           draggingResizer={draggingSideResizer === opencodeSide || suppressSidebarTransition}
           bridgeStatus={bridgeStatus}
           activeContextLabel={activeContextLabel}
           onClose={() => (isMobile ? setMobileOpencodeOpen(false) : handleCollapseSide(opencodeSide))}
-          onSelectDockTab={(id) => handleSelectDockTab(opencodeSide, id)}
           onSwapWithOpposite={() => handleSwapSidebarWithOpposite("opencode")}
           onMoveToOpposite={() => handleMoveSidebarToSide("opencode", getOppositeSide(opencodeSide))}
           onStartDrag={handleStartSidebarDrag}
           onOpenContextMenu={handleOpenSidebarContextMenu}
         />
+
+        {!isMobile && renderSidebarRail("right")}
 
         {!isMobile && sidebarDrag && <SidebarDragOverlay drag={sidebarDrag} layout={sidebarLayout} />}
         {!isMobile && sidebarContextMenu && (

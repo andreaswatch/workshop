@@ -2,6 +2,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "./styles/theme.css";
 import { WorkspaceShell } from "./shell/WorkspaceShell";
+import { initTheme } from "./shell/theme";
+
+initTheme();
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -24,13 +27,13 @@ class AppErrorBoundary extends React.Component<
             padding: 24,
             maxWidth: 720,
             margin: "0 auto",
-            color: "#eef2f6",
-            background: "#0b0e14",
+            color: "var(--text-primary)",
+            background: "var(--bg-canvas)",
             height: "100dvh",
             overflow: "auto",
           }}
         >
-          <h2 style={{ marginTop: 0, color: "#fca5a5" }}>Workshop OS UI Error</h2>
+          <h2 style={{ marginTop: 0, color: "var(--red)" }}>Workshop OS UI Error</h2>
           <pre className="ws-pre">{this.state.error.stack || this.state.error.message}</pre>
           <button
             className="btn btn-primary"

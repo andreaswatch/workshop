@@ -10,9 +10,10 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { SidebarDockTabs } from "./SidebarChrome";
 import type { SidebarId, SidebarSide } from "./sidebarLayout";
+import { getTheme } from "./theme";
 import type { BridgeStatus } from "./useBridge";
+import { VoiceBar } from "./VoiceBar";
 
 export type AgentSidebarId = "ai" | "opencode";
 
@@ -24,13 +25,11 @@ interface AgentSidebarProps {
   open: boolean;
   width: number;
   side?: SidebarSide;
-  dockPeers?: SidebarId[];
   hasOppositeSidebar?: boolean;
   draggingResizer?: boolean;
   bridgeStatus: BridgeStatus;
   activeContextLabel: string;
   onClose: () => void;
-  onSelectDockTab?: (id: SidebarId) => void;
   onSwapWithOpposite?: () => void;
   onMoveToOpposite?: () => void;
   onStartDrag?: (id: SidebarId, e: React.PointerEvent) => void;
@@ -70,13 +69,11 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
   open,
   width,
   side = "right",
-  dockPeers = [agentId],
   hasOppositeSidebar = true,
   draggingResizer = false,
   bridgeStatus,
   activeContextLabel,
   onClose,
-  onSelectDockTab,
   onSwapWithOpposite,
   onMoveToOpposite,
   onStartDrag,
@@ -84,6 +81,7 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const text = SIDE_BAR_TEXT[agentId];
+  const theme = getTheme();
 
   const iframeUrl = useMemo(() => {
     if (agentId === "opencode") {
@@ -103,8 +101,8 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
         ? `${location.protocol}//${location.hostname}:4401/`
         : `${location.origin}/`;
     }
-    return base.replace(/\/?$/, "/") + "__open";
-  }, [agentId, agentsBaseUrl, opencodeBaseUrl]);
+    return `${base.replace(/\/?$/, "/")}__open?hostTheme=${theme}`;
+  }, [agentId, agentsBaseUrl, opencodeBaseUrl, theme]);
 
   const oppositeSide = side === "left" ? "right" : "left";
   const cls = isMobile
@@ -127,17 +125,6 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
       }
       aria-label={text.aria}
     >
-      {!isMobile && onSelectDockTab && onStartDrag && onOpenContextMenu && (
-        <SidebarDockTabs
-          side={side}
-          peers={dockPeers}
-          activeId={agentId}
-          onSelect={onSelectDockTab}
-          onStartDrag={onStartDrag}
-          onOpenContextMenu={onOpenContextMenu}
-        />
-      )}
-
       <div
         className="ws-ai-header"
         onContextMenu={!isMobile && onOpenContextMenu ? (e) => onOpenContextMenu(agentId, e) : undefined}
@@ -221,6 +208,7 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
           allow="clipboard-read; clipboard-write; microphone"
         />
       </div>
+      {agentId === "opencode" && <VoiceBar iframeRef={iframeRef} />}
     </aside>
   );
 };

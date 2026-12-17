@@ -58,7 +58,9 @@ listener (and therefore the same HTTPS origin behind a reverse proxy):
 Both sidebars dock independently on the left or right, or open as mobile drawers. An optional
 dedicated OpenCode listener on port `4402` remains available via `--opencode-port`; point the
 Web UI at it with `--opencode-url` if you prefer a separate host. Use `--no-opencode` on the
-gateway to disable OpenCode entirely.
+gateway to disable OpenCode entirely. Terminal clients on other devices can join the same
+shared sessions with `opencode attach http://<host>:4402 --dir <project>`; see
+[docs/plugins.md](./docs/plugins.md#5-shared-sessions-across-devices).
 
 ## Layout & Reference IDs (inside `data/`)
 

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="Modular Workshop Web OS with plugin workspace, SolidCraft 3D CAD, file explorer, and Antigravity AI sidebar." />
     <meta name="theme-color" content="#0e131b" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
     <meta name="application-name" content="Workshop OS" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -15,6 +15,19 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/api/ui/icons/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/api/ui/icons/apple-touch-icon.png" />
     <title>Workshop OS</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("workshop-theme");
+          if (t !== "light" && t !== "dark") {
+            t = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+          }
+          document.documentElement.dataset.theme = t;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", t === "light" ? "#eef1f6" : "#0e131b");
+        } catch (e) {}
+      })();
+    </script>
     <script>
       window.__showBootError = function (msg) {
         var el = document.getElementById("boot-error");
@@ -33,8 +46,8 @@
         window.__showBootError("Promise Error: " + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
       });
     </script>
-    <script type="module" src="/api/ui/assets/index-CqLw1gJB.js"></script>
-    <link rel="stylesheet" href="/api/ui/assets/index-lmYAcj-I.css">
+    <script type="module" src="/api/ui/assets/index-Bs77QMbF.js"></script>
+    <link rel="stylesheet" href="/api/ui/assets/index-Cq8VNf82.css">
   </head>
   <body>
     <div id="root"></div>

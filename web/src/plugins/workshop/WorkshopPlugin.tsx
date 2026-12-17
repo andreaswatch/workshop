@@ -604,7 +604,7 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params })
       {loading && !inventory ? (
         <div className="empty-state">Loading workshop workspace...</div>
       ) : error && !inventory ? (
-        <div className="empty-state" style={{ color: "#fca5a5" }}>
+        <div className="empty-state" style={{ color: "var(--red)" }}>
           {error}
         </div>
       ) : isEditingInCodeMirror && activeFile ? (

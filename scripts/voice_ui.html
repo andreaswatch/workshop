@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workshop Voice IO</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0e14; --panel: #121822; --panel-2: #192230; --border: #2b364a;
+    --text: #eef2f6; --muted: #93a1b5; --accent: #5ea1ff; --accent-2: #7ee0b8;
+    --danger: #fca5a5;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column; min-height: 100vh;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--panel);
+  }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+    padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--accent-2); } .dot.bad { background: var(--danger); }
+  main {
+    width: min(860px, 100%); margin: 0 auto; padding: 20px;
+    display: flex; flex-direction: column; gap: 16px; flex: 1;
+  }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .row.spread { justify-content: space-between; }
+  label { font-size: 13px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+  select, input[type="text"], textarea {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 9px; padding: 8px 10px; font: inherit;
+  }
+  textarea { width: 100%; min-height: 90px; resize: vertical; }
+  button {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px 16px; font: inherit; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #071120; font-weight: 650; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.mic {
+    width: 84px; height: 84px; border-radius: 50%; font-size: 34px;
+    display: grid; place-items: center; padding: 0; flex: none;
+  }
+  button.mic.listening { background: #3a1420; border-color: var(--danger); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 12px rgba(252, 165, 165, .08); } }
+  .transcript-live { color: var(--muted); min-height: 1.5em; font-style: italic; }
+  .reply { white-space: pre-wrap; }
+  .reply.pending { color: var(--muted); }
+  .error { color: var(--danger); }
+  .history { display: flex; flex-direction: column; gap: 10px; max-height: 40vh; overflow-y: auto; }
+  .qa { border-left: 3px solid var(--border); padding-left: 12px; }
+  .qa .q { color: var(--accent); font-weight: 600; }
+  .qa .a { white-space: pre-wrap; color: var(--text); }
+  .hint { font-size: 13px; color: var(--muted); }
+  .warn { color: #fcd34d; font-size: 13px; }
+  .spacer { flex: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Workshop Voice IO</h1>
+  <span class="pill"><span class="dot" id="agent-dot"></span><span id="agent-state">checking agent…</span></span>
+  <span class="pill" id="mic-state-pill"><span class="dot" id="mic-dot"></span><span id="mic-state">mic idle</span></span>
+  <div class="spacer"></div>
+  <a class="hint" href="/" style="color: var(--muted);">← Workshop</a>
+</header>
+
+<main>
+  <div class="card">
+    <div class="row">
+      <button class="mic" id="mic-btn" title="Start / stop listening">🎙</button>
+      <div style="flex: 1; min-width: 220px;">
+        <div class="row">
+          <label>Language
+            <select id="lang">
+              <option value="de-DE" selected>Deutsch</option>
+              <option value="en-US">English (US)</option>
+              <option value="en-GB">English (UK)</option>
+              <option value="fr-FR">Français</option>
+              <option value="es-ES">Español</option>
+            </select>
+          </label>
+          <label><input type="checkbox" id="auto-speak" checked> Speak replies</label>
+          <label><input type="checkbox" id="conversation" checked> Conversation memory</label>
+        </div>
+        <div class="transcript-live" id="interim"></div>
+        <div class="hint" id="mic-hint"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <textarea id="prompt" placeholder="Speak or type what you want the workshop agent to do…"></textarea>
+    <div class="row spread" style="margin-top: 10px;">
+      <div class="row">
+        <button class="primary" id="send-btn">Send to agent</button>
+        <button id="new-conv-btn" title="Forget the current conversation">New conversation</button>
+      </div>
+      <span class="hint" id="session-label"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row spread">
+      <strong>Agent reply</strong>
+      <div class="row">
+        <select id="voice-select" title="Speech output voice"></select>
+        <button id="speak-btn" title="Read the last reply aloud">🔊 Speak</button>
+        <button id="stop-btn" title="Stop speaking">■ Stop</button>
+      </div>
+    </div>
+    <div class="reply pending" id="reply" style="margin-top: 10px;">No reply yet.</div>
+    <div class="error" id="error"></div>
+  </div>
+
+  <div class="card">
+    <strong>History</strong>
+    <div class="history" id="history" style="margin-top: 10px;"></div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const micBtn = $("mic-btn"), interimEl = $("interim"), promptEl = $("prompt");
+  const sendBtn = $("send-btn"), replyEl = $("reply"), errorEl = $("error");
+  const speakBtn = $("speak-btn"), stopBtn = $("stop-btn"), historyEl = $("history");
+  const langEl = $("lang"), autoSpeakEl = $("auto-speak"), convEl = $("conversation");
+  const voiceSelect = $("voice-select"), sessionLabel = $("session-label");
+
+  let listening = false;
+  let sessionId = null;
+  let lastReply = "";
+  let recognition = null;
+  let finalText = "";
+
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  // ---- agent status -------------------------------------------------------
+  fetch("/api/voice/status").then((r) => r.json()).then((s) => {
+    $("agent-dot").className = "dot " + (s.available ? "ok" : "bad");
+    $("agent-state").textContent = s.available ? "agent ready" : "agent unavailable";
+    if (!s.available) {
+      errorEl.textContent = "opencode binary not found on the server.";
+    }
+  }).catch(() => {
+    $("agent-dot").className = "dot bad";
+    $("agent-state").textContent = "agent offline";
+  });
+
+  // ---- speech input -------------------------------------------------------
+  function setMicState(on) {
+    listening = on;
+    micBtn.classList.toggle("listening", on);
+    $("mic-dot").className = "dot " + (on ? "ok" : "");
+    $("mic-state").textContent = on ? "listening…" : "mic idle";
+  }
+
+  function setupRecognition() {
+    if (!SpeechRec) {
+      $("mic-hint").innerHTML =
+        "This browser has no Web Speech recognition. Type instead, or use your phone keyboard's dictation button.";
+      micBtn.disabled = true;
+      return;
+    }
+    if (!window.isSecureContext) {
+      $("mic-hint").innerHTML =
+        "Microphone access needs a secure context: open this page on the server machine via localhost, or over HTTPS.";
+    }
+    recognition = new SpeechRec();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = langEl.value;
+
+    recognition.onresult = (event) => {
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const chunk = event.results[i][0].transcript;
+        if (event.results[i].isFinal) finalText += chunk + " ";
+        else interim += chunk;
+      }
+      promptEl.value = (finalText + interim).trim();
+      interimEl.textContent = interim;
+      if (interim === "") interimEl.textContent = "";
+    };
+    recognition.onerror = (event) => {
+      if (event.error === "no-speech" || event.error === "aborted") return;
+      errorEl.textContent = "Speech recognition error: " + event.error;
+      if (["not-allowed", "service-not-allowed"].includes(event.error)) stopListening();
+    };
+    recognition.onend = () => {
+      if (listening) { try { recognition.start(); } catch (_) {} }
+      else setMicState(false);
+    };
+  }
+
+  function startListening() {
+    if (!recognition) return;
+    finalText = promptEl.value ? promptEl.value + " " : "";
+    recognition.lang = langEl.value;
+    try { recognition.start(); setMicState(true); } catch (_) {}
+  }
+  function stopListening() {
+    setMicState(false);
+    if (recognition) { try { recognition.stop(); } catch (_) {} }
+  }
+
+  micBtn.addEventListener("click", () => (listening ? stopListening() : startListening()));
+  langEl.addEventListener("change", () => { if (recognition) recognition.lang = langEl.value; });
+
+  // ---- speech output ------------------------------------------------------
+  let voices = [];
+  function loadVoices() {
+    voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+    voiceSelect.innerHTML = '<option value="">Auto voice</option>' +
+      voices.map((v, i) => `<option value="${i}">${v.name} (${v.lang})</option>`).join("");
+  }
+  if (window.speechSynthesis) {
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+  } else {
+    speakBtn.disabled = true;
+    autoSpeakEl.checked = false;
+    autoSpeakEl.disabled = true;
+  }
+
+  function pickVoice(lang) {
+    const chosen = voiceSelect.value ? voices[Number(voiceSelect.value)] : null;
+    if (chosen) return chosen;
+    const exact = voices.find((v) => v.lang.replace("_", "-") === lang);
+    const prefix = voices.find((v) => v.lang.replace("_", "-").startsWith(lang.split("-")[0]));
+    return exact || prefix || voices[0] || null;
+  }
+
+  function speak(text) {
+    if (!window.speechSynthesis || !text) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    const voice = pickVoice(langEl.value);
+    if (voice) utter.voice = voice;
+    utter.lang = voice ? voice.lang : langEl.value;
+    window.speechSynthesis.speak(utter);
+  }
+  speakBtn.addEventListener("click", () => speak(lastReply));
+  stopBtn.addEventListener("click", () => window.speechSynthesis && window.speechSynthesis.cancel());
+
+  // ---- agent round-trip ---------------------------------------------------
+  async function sendPrompt() {
+    const text = promptEl.value.trim();
+    if (!text) return;
+    errorEl.textContent = "";
+    sendBtn.disabled = true;
+    replyEl.className = "reply pending";
+    replyEl.textContent = "Agent is thinking…";
+    try {
+      const res = await fetch("/api/voice/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text,
+          session_id: convEl.checked ? sessionId : null,
+          timeout: 180,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || ("request failed: " + res.status));
+      lastReply = data.reply || "";
+      if (convEl.checked && data.session_id) sessionId = data.session_id;
+      sessionLabel.textContent = sessionId ? "session " + sessionId : "";
+      replyEl.className = "reply";
+      replyEl.textContent = lastReply || "(empty reply)";
+      addHistory(text, lastReply);
+      promptEl.value = "";
+      interimEl.textContent = "";
+      finalText = "";
+      if (autoSpeakEl.checked) speak(lastReply);
+    } catch (err) {
+      replyEl.className = "reply";
+      replyEl.textContent = "No reply.";
+      errorEl.textContent = String(err.message || err);
+    } finally {
+      sendBtn.disabled = false;
+    }
+  }
+
+  function addHistory(q, a) {
+    const item = document.createElement("div");
+    item.className = "qa";
+    const qEl = document.createElement("div");
+    qEl.className = "q";
+    qEl.textContent = "“" + q + "”";
+    const aEl = document.createElement("div");
+    aEl.className = "a";
+    aEl.textContent = a;
+    item.append(qEl, aEl);
+    historyEl.prepend(item);
+  }
+
+  sendBtn.addEventListener("click", sendPrompt);
+  promptEl.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendPrompt(); }
+  });
+  $("new-conv-btn").addEventListener("click", () => {
+    sessionId = null;
+    sessionLabel.textContent = "";
+    errorEl.textContent = "";
+  });
+
+  setupRecognition();
+})();
+</script>
+</body>
+</html>

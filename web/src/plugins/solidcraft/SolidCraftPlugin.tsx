@@ -1,9 +1,30 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, Download, ExternalLink, FolderOpen, Plus, RefreshCw, Save } from "lucide-react";
 import { hostApi } from "../../sdk/hostApi";
 import type { CadFilesPayload, PluginProps } from "../../sdk/types";
 import { type BreadcrumbItem, EditorBreadcrumbBar } from "../../shell/EditorBreadcrumbBar";
+import { getTheme, onThemeChange } from "../../shell/theme";
 import { useWorkshop } from "../workshop/WorkshopContext";
+
+const SOLIDCRAFT_SRC = "/solidcraft/index.html";
+const SOLIDCRAFT_PREFS_KEY = "solidcraft.prefs";
+const SOLIDCRAFT_LOADING_TONE_KEY = "solidcraft.loading-tone";
+
+// SolidCraft keeps its theme in its own persisted preferences (same origin),
+// so mirror the Workshop theme there before the CAD app boots.
+function syncSolidCraftTheme(): void {
+  const theme = getTheme();
+  try {
+    localStorage.setItem(SOLIDCRAFT_LOADING_TONE_KEY, theme);
+    const raw = localStorage.getItem(SOLIDCRAFT_PREFS_KEY);
+    const prefs = raw ? JSON.parse(raw) : {};
+    prefs.dark = theme === "dark";
+    prefs.preferences = { ...(prefs.preferences || {}), theme };
+    localStorage.setItem(SOLIDCRAFT_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore malformed SolidCraft preferences.
+  }
+}
 
 interface SolidCraftBrowserApi {
   request: (method: string, params?: Record<string, any>) => Promise<any>;
@@ -25,6 +46,7 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
   const [saving, setSaving] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const solidCraftSrcRef = useRef<string>(SOLIDCRAFT_SRC);
   const activePathRef = useRef<string>("");
   const suggestedSavePathRef = useRef<string>("projects/untitled.sc.json");
   const pendingOpenRef = useRef<string | null>(null);
@@ -47,6 +69,41 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
   useEffect(() => {
     refreshCadInfo();
   }, [refreshCadInfo]);
+
+  useLayoutEffect(() => {
+    syncSolidCraftTheme();
+  }, []);
+
+  // SolidCraft reads its theme only at boot: patch its prefs, then reload the
+  // CAD iframe so a theme switch applies (SolidCraft autosaves the design).
+  useEffect(
+    () =>
+      onThemeChange(() => {
+        const iframe = iframeRef.current;
+        if (!iframe) {
+          syncSolidCraftTheme();
+          return;
+        }
+        if (iframe.getAttribute("src") === "about:blank") {
+          syncSolidCraftTheme();
+          iframe.src = solidCraftSrcRef.current;
+          return;
+        }
+        solidCraftSrcRef.current = iframe.src || SOLIDCRAFT_SRC;
+        let restored = false;
+        const restore = () => {
+          if (restored) return;
+          restored = true;
+          iframe.removeEventListener("load", restore);
+          syncSolidCraftTheme();
+          iframe.src = solidCraftSrcRef.current;
+        };
+        iframe.addEventListener("load", restore);
+        iframe.src = "about:blank";
+        window.setTimeout(restore, 1000);
+      }),
+    []
+  );
 
   const getApi = useCallback((): SolidCraftBrowserApi | null => {
     try {
@@ -475,7 +532,7 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
         <div className="sc-frame-wrap">
           <iframe
             ref={iframeRef}
-            src="/solidcraft/index.html"
+            src={SOLIDCRAFT_SRC}
             className="sc-iframe"
             title="SolidCraft 3D Web CAD"
             allow="cross-origin-isolated; clipboard-read; clipboard-write"

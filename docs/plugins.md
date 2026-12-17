@@ -4,6 +4,8 @@ Workshop Web OS v2 separates the **Workspace Shell** (Desktop Dockview layout, M
 
 Even the core views (`workshop`, `files`, `solidcraft`) are structured as plugins.
 
+Sidebars and editor tabs are strictly separated: the activity rails only toggle **sidebars** (Workshop Explorer, Antigravity, OpenCode), and each rail manages only the sidebars docked on its own side. **Editor tabs** (SolidCraft, drop-in plugins, workshop editor panels) are never launched from the rail; they open from a sidebar (selecting a file or item), from the Plugins modal, or from an agent via `ui_open_plugin` / `ui_open_file`.
+
 ## 1. Adding a Drop-In Plugin
 
 Create a folder under either:
@@ -52,9 +54,11 @@ When an agent calls `ui_call_plugin(plugin_id, action, params)`, the shell sends
 
 ## 2. Connecting Agents to Control the Live UI
 
-### Antigravity (`agy --hub`)
+Any AI agent can drive the live UI, either through MCP or the loopback HTTP bridge. Register `scripts/workshop_mcp.py` (a stdio MCP server) in whatever MCP-capable client you use and point `WORKSHOP_UI_URL` at the local Web UI (default `http://127.0.0.1:8090`).
 
-Register `scripts/workshop_mcp.py` in `~/.gemini/config/mcp_config.json` on the host running `agy --hub`:
+### Example: Antigravity (`agy --hub`)
+
+Add to `~/.gemini/config/mcp_config.json` on the host running `agy --hub`:
 
 ```json
 {
@@ -70,7 +74,7 @@ Register `scripts/workshop_mcp.py` in `~/.gemini/config/mcp_config.json` on the 
 }
 ```
 
-### OpenCode
+### Example: OpenCode
 
 Add the same MCP server to `~/.config/opencode/opencode.jsonc`:
 
@@ -87,6 +91,22 @@ Add the same MCP server to `~/.config/opencode/opencode.jsonc`:
 }
 ```
 
+Other MCP clients (Gemini CLI, Claude, etc.) use the same command/args/env; only the config file location differs.
+
+### Without MCP: Loopback HTTP Bridge
+
+If an agent cannot speak MCP, it can call the same backend endpoints with plain HTTP (loopback-only, run on the Workshop OS host):
+
+```bash
+curl -s http://127.0.0.1:8090/api/bridge/clients
+curl -s http://127.0.0.1:8090/api/bridge/state
+curl -s -X POST http://127.0.0.1:8090/api/bridge/call \
+  -H 'Content-Type: application/json' \
+  -d '{"method":"plugin.call","params":{"plugin_id":"solidcraft","action":"inspect"}}'
+```
+
+Methods: `ui.open_plugin`, `ui.open_file`, `ui.focus_panel`, `ui.close_panel`, `plugin.call`, `ui.swap_sidebars`, `ui.move_sidebar`, `ui.notify`.
+
 ### Exposed MCP Tools
 
 - `ui_get_state()` / `ui_list_clients()` / `ui_list_plugins()` — Inspect open tabs, active plugin/file, and connected desktop/mobile clients.
@@ -102,4 +122,22 @@ The built-in `solidcraft` plugin embeds `/solidcraft/index.html` same-origin so 
 
 ## 4. Freely Swappable Sidebars
 
-The Workshop Explorer, Antigravity and OpenCode sidebars can each dock on the **left or right**. Drag a sidebar header onto the drop zone of the opposite side to swap or dock together (tabs), click the swap icon in its header (Shift+click docks together), right-click a header for a placement menu, or use the buttons in the activity rail. Layout and widths persist in `localStorage` (`workshop_sidebar_layout_v1`). Sidebars are never unmounted when moved, so both agent iframes keep their sessions. MCP: `ui_swap_sidebars()` and `ui_move_sidebar(sidebar_id, side, swap?)`, where `sidebar_id` is `explorer`, `ai`, or `opencode`.
+The Workshop Explorer, Antigravity and OpenCode sidebars can each dock on the **left or right**. Drag a sidebar header onto the drop zone of the opposite side to swap or dock together (tabs), click the swap icon in its header (Shift+click docks together), right-click a header for a placement menu, or use the buttons in the activity rail of the side the sidebar is docked on. Layout and widths persist in `localStorage` (`workshop_sidebar_layout_v1`). Sidebars are never unmounted when moved, so both agent iframes keep their sessions. MCP: `ui_swap_sidebars()` and `ui_move_sidebar(sidebar_id, side, swap?)`, where `sidebar_id` is `explorer`, `ai`, or `opencode`.
+
+## 5. Shared Sessions Across Devices
+
+OpenCode owns sessions and projects in the server process, not on the device: a "project" is a working directory, and every client attached to the same server sees the same projects and sessions (stored in `~/.local/share/opencode/opencode.db`). The Workshop OS gateway already runs one shared `opencode serve`, so all devices using the Web UI sidebar share everything.
+
+To join the same server from a terminal on another device, attach instead of starting a local instance:
+
+```bash
+# Dedicated OpenCode listener (gateway --opencode-port, default 4402)
+opencode attach http://<workshop-host>:4402 --dir /home/andreas/dev/workshop
+```
+
+- Starting plain `opencode` (or `--standalone`) on a device creates an independent server with its own database - sessions will not be shared.
+- In the browser UI, each device remembers its own last project/session in `localStorage` (`opencode.global.dat`); open the same project once on every device to see the same session list. The home screen only lists *recent* projects of that browser, while all server projects are available.
+- Use `--dir` with the same project directory everywhere to see the same session list; `-c` continues the last session, `-s <sessionID>` a specific one.
+- The `/__opencode/` prefix on the main gateway port only serves the browser web app; CLI `attach` needs the dedicated listener.
+- Pass `-u opencode -p <password>` (or `OPENCODE_SERVER_PASSWORD`) when the gateway enforces auth.
+- Migrate existing sessions between machines with `opencode export <sessionID>` / `opencode import <file>`, or move them between projects with `POST /api/session/{id}/move`.

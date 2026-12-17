@@ -21,7 +21,60 @@ This workspace manages workshop machines, accessories, tooling, and projects in 
 
 ## Directives for AI Assistants
 
-1. **Direct File Access:** Read and update `data/index.yaml`, `data/specs/`, and `data/projects/` directly via file tools (`read_file`, `edit_file`, `write_file`). Always keep `data/index.yaml` synchronized when adding or renaming IDs.
+These directives apply to every AI agent working in this workspace (OpenCode, Antigravity, Gemini, Claude, or any other), regardless of vendor or tool names.
+
+1. **Direct File Access:** Read and update `data/index.yaml`, `data/specs/`, and `data/projects/` directly with your file tools (read / edit / write). Always keep `data/index.yaml` synchronized when adding or renaming IDs.
 2. **Preserve Repository Separation:** Keep personal inventory data, LAN IPs, order details, and projects strictly inside `data/` (the private repo). Never commit personal data or private IPs to the public root repository.
 3. **Preserve Reference Integrity:** Assign sequential unique IDs (`M-002`, `A-006`, `P-001`, ...) and link projects via `machine_refs` and `accessory_refs`.
 4. **On-Demand Live Telemetry:** For Moonraker-enabled machines (configured with `network.ip` and `network.moonraker_api` in `data/specs/machines/*.yaml`), run `python3 scripts/snapmaker_live.py` whenever live filament, nozzle, or print status is needed. If the machine is powered off, fall back to `last_live_snapshot` in its machine YAML spec.
+5. **Use the Live Workshop OS Bridge:** When the task involves the running Web UI or its plugins (SolidCraft 3D CAD, Workshop Navigator, drop-in plugins), drive the live session through the bridge described below instead of only editing files on disk.
+
+## Workshop Web OS Capabilities (All Agents)
+
+This workspace also runs the **Workshop Web OS**: a FastAPI backend (`scripts/web_ui.py`, default `http://127.0.0.1:8090`) serving a browser shell with a plugin architecture and a live bridge that lets any AI agent inspect and control the running UI. See [docs/plugins.md](./docs/plugins.md) for plugin manifests and the postMessage host SDK.
+
+### Access Path 1: MCP Server (preferred when available)
+
+`scripts/workshop_mcp.py` is a stdio MCP server that exposes the bridge as tools. Register it in any MCP-capable agent and set `WORKSHOP_UI_URL` (default `http://127.0.0.1:8090`):
+
+- `ui_get_state` / `ui_list_clients` / `ui_list_plugins` - inspect open panels, active plugin/file, connected clients.
+- `ui_open_plugin(plugin_id, params?, position?)` - open or split a plugin (`right`, `left`, `bottom`).
+- `ui_open_file(path, plugin_id?)` - open a file from `data/` in its matching plugin.
+- `ui_call_plugin(plugin_id, action, params?)` - invoke a plugin action.
+- `solidcraft_call(action, params?)` - drive SolidCraft 3D CAD directly.
+- `ui_swap_sidebars` / `ui_move_sidebar` / `ui_notify` - arrange sidebars, show toasts.
+
+### Access Path 2: Loopback HTTP Bridge (works from any shell)
+
+If your session has no MCP tools, call the same backend endpoints directly (loopback-only, so run on the Workshop OS host):
+
+```bash
+# Connected browser sessions and their live state
+curl -s http://127.0.0.1:8090/api/bridge/clients
+curl -s http://127.0.0.1:8090/api/bridge/state
+
+# Generic RPC: {"method": ..., "params": {...}, "client_id": null, "timeout": 20}
+curl -s -X POST http://127.0.0.1:8090/api/bridge/call \
+  -H 'Content-Type: application/json' \
+  -d '{"method":"plugin.call","params":{"plugin_id":"solidcraft","action":"inspect"}}'
+```
+
+Bridge methods: `ui.open_plugin`, `ui.open_file`, `ui.focus_panel`, `ui.close_panel`, `plugin.call`, `ui.swap_sidebars`, `ui.move_sidebar`, `ui.notify`.
+
+### Driving SolidCraft 3D (WASM CAD)
+
+The `solidcraft` plugin embeds SolidCraft Web (WASM) in the browser. Use `plugin.call` with `plugin_id: "solidcraft"` and one of these actions:
+
+| Action | Params | Purpose |
+| :--- | :--- | :--- |
+| `open_file` | `{path}` | Load a `.sc` / `.sc.json` design or import STEP/STL/GLB/3MF/OBJ from `data/` |
+| `insert_file` | `{path}` | Insert a CAD file into the active design |
+| `save_file` | `{path?}` | Export the document and write it to `data/` |
+| `execute` | `{command, params?}` | Run a CAD engine command (e.g. `solid.box`) |
+| `request` | `{method, params?}` | Raw SolidCraft browser API request |
+| `batch` | `{steps}` | Atomic batch of CAD commands |
+| `inspect` | `{measure?}` | Inspect the active document (bodies, sketches, parameters) |
+| `commands` | `{}` | Discover available CAD commands and schemas |
+| `screenshot` | `{}` | Capture the current 3D viewport as PNG |
+
+Notes: the bridge is loopback-only; a browser session with the Web UI open must be connected (otherwise the API returns 503); call `ui_get_state` / `inspect` before acting so you know what is open.

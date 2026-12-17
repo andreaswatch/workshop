@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { oneDark } from "@codemirror/theme-one-dark";
@@ -8,6 +8,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import { json } from "@codemirror/lang-json";
 import { python } from "@codemirror/lang-python";
 import { javascript } from "@codemirror/lang-javascript";
+import { getTheme } from "../../shell/theme";
 
 function languageForPath(path: string) {
   const lower = path.toLowerCase();
@@ -30,6 +31,8 @@ export interface LineRange {
 }
 
 const setHighlightRange = StateEffect.define<LineRange | null>();
+
+const themeCompartment = new Compartment();
 
 const highlightedLineDeco = Decoration.line({ class: "cm-item-highlight-line" });
 
@@ -108,7 +111,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             },
           },
         ]),
-        oneDark,
+        themeCompartment.of(getTheme() === "dark" ? oneDark : []),
         languageForPath(filePath),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
@@ -143,6 +146,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docKey, filePath]);
+
+  // Follow the app light/dark theme
+  useEffect(() => {
+    const onThemeChange = () => {
+      viewRef.current?.dispatch({
+        effects: themeCompartment.reconfigure(getTheme() === "dark" ? oneDark : []),
+      });
+    };
+    window.addEventListener("workshop-theme-change", onThemeChange);
+    return () => window.removeEventListener("workshop-theme-change", onThemeChange);
+  }, []);
 
   // Update highlight / scroll when switching between sub-items in the same YAML file
   useEffect(() => {
