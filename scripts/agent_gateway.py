@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -23,10 +24,23 @@ from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_jobs  # noqa: E402
-from web_ui import resolve_data_dir  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HUB_TOKEN: str | None = None
+
+
+def resolve_data_dir(explicit: str | None = None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    env_dir = os.environ.get("WORKSHOP_DATA_DIR")
+    if env_dir:
+        return Path(env_dir).expanduser().resolve()
+    nested = REPO_ROOT / "data"
+    if (nested / "index.yaml").exists():
+        return nested
+    if (REPO_ROOT / "index.yaml").exists():
+        return REPO_ROOT
+    return nested
 
 LOGIN_HTML = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Workshop Agents</title>
