@@ -1,7 +1,10 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { ExternalLink, RefreshCw } from "lucide-react";
 import { hostApi } from "./hostApi";
 import type { PluginProps } from "./types";
+import { type BreadcrumbItem, EditorBreadcrumbBar } from "../shell/EditorBreadcrumbBar";
+import { PluginIcon } from "../shell/PluginIcon";
+import { useWorkshop } from "../plugins/workshop/WorkshopContext";
 
 /**
  * Generic host for drop-in iframe / MCP-App plugins.
@@ -117,28 +120,54 @@ export const IframePluginHost: React.FC<PluginProps> = ({ host, panelId, plugin,
     });
   }, [host, plugin.id]);
 
+  const { projectByDir, openDirPath, openSelection } = useWorkshop();
+  const filePath = typeof params?.filePath === "string" ? params.filePath.replace(/^\/+/, "") : "";
+
+  const breadcrumbs = useMemo<BreadcrumbItem[]>(() => {
+    if (!filePath) return [{ label: plugin.name }];
+    const crumbs: BreadcrumbItem[] = [{ label: plugin.shortName || plugin.name }];
+    const parts = filePath.split("/");
+    let acc = "";
+    parts.forEach((p, idx) => {
+      acc = acc ? `${acc}/${p}` : p;
+      const targetPath = acc;
+      if (idx < parts.length - 1) {
+        const proj = projectByDir.get(targetPath);
+        crumbs.push({
+          label: proj ? proj.id : p,
+          title: targetPath,
+          onClick: () =>
+            proj ? openSelection({ kind: "project", projectId: proj.id }) : openDirPath(targetPath),
+        });
+      } else {
+        crumbs.push({ label: p, title: filePath });
+      }
+    });
+    return crumbs;
+  }, [filePath, plugin.name, plugin.shortName, projectByDir, openSelection, openDirPath]);
+
   return (
     <div className="plugin-root">
-      <div className="plugin-toolbar">
-        <div className="plugin-toolbar-group">
-          <strong>{plugin.name}</strong>
-          {params?.filePath && <span className="badge mono">{params.filePath}</span>}
-        </div>
-        <div className="plugin-toolbar-group">
-          <button
-            className="btn btn-ghost btn-icon"
-            title="Reload plugin"
-            onClick={() => {
-              if (iframeRef.current) iframeRef.current.src = src;
-            }}
-          >
-            <RefreshCw size={14} />
-          </button>
-          <a className="btn btn-ghost btn-icon" href={src} target="_blank" rel="noopener noreferrer" title="Open in new tab">
-            <ExternalLink size={14} />
-          </a>
-        </div>
-      </div>
+      <EditorBreadcrumbBar
+        icon={<PluginIcon icon={plugin.icon} size={14} />}
+        crumbs={breadcrumbs}
+        actions={
+          <>
+            <button
+              className="btn btn-ghost btn-icon"
+              title="Reload plugin"
+              onClick={() => {
+                if (iframeRef.current) iframeRef.current.src = src;
+              }}
+            >
+              <RefreshCw size={14} />
+            </button>
+            <a className="btn btn-ghost btn-icon" href={src} target="_blank" rel="noopener noreferrer" title="Open in new tab">
+              <ExternalLink size={14} />
+            </a>
+          </>
+        }
+      />
       <div className="sc-frame-wrap">
         <iframe
           ref={iframeRef}

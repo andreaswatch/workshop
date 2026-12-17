@@ -15,12 +15,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILTIN_PLUGINS: list[dict[str, Any]] = [
     {
         "id": "workshop",
-        "name": "Workshop",
+        "name": "Workshop Editor",
         "shortName": "Workshop",
-        "description": "Unified explorer for projects, machines, parts, furniture, rooms, files, YAML editing, and Git.",
+        "description": "Editor tabs for projects, machines, parts, furniture, rooms, files, and YAML/code editing.",
         "icon": "wrench",
         "kind": "builtin",
-        "singleton": True,
+        "singleton": False,
         "order": 10,
         "fileExtensions": [
             ".yaml", ".yml", ".md", ".txt", ".json", ".toml", ".py", ".js", ".ts",

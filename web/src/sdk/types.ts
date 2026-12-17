@@ -96,6 +96,7 @@ export type PluginActionHandler = (action: string, params: Record<string, any>) 
 export interface HostBridge {
   openPlugin: (pluginId: string, params?: Record<string, any>, position?: string) => void;
   openFile: (path: string, pluginId?: string) => void;
+  closePanel: (panelId: string) => void;
   notify: (message: string, level?: ToastLevel) => void;
   setContextMeta: (panelId: string, meta: { title?: string; filePath?: string; summary?: string }) => void;
   registerActionHandler: (pluginId: string, handler: PluginActionHandler) => () => void;

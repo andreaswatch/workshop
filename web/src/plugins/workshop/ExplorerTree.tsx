@@ -47,6 +47,7 @@ interface ExplorerTreeProps {
   gitChangedPaths: Set<string>;
   query: string;
   targetDir: string;
+  hideFooter?: boolean;
 }
 
 function fileIconFor(path: string, isMultiYaml: boolean) {
@@ -120,6 +121,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
   gitChangedPaths,
   query,
   targetDir,
+  hideFooter = false,
 }) => {
   const q = query.trim().toLowerCase();
 
@@ -322,7 +324,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
   const roomsAssetsNode = useMemo(() => findTreeNode(fsTree, "specs/rooms/assets"), [fsTree]);
 
   return (
-    <aside className="files-tree-pane" aria-label="Workshop Explorer">
+    <div className="files-tree-pane" aria-label="Workshop Explorer">
       {/* Mode switcher: Workshop (semantic + sub-YAML) vs Files (raw FS + sub-YAML) */}
       <div className="tree-mode-bar">
         <div className="segmented-control" role="tablist" aria-label="Explorer tree mode">
@@ -587,10 +589,12 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
       </div>
 
       {/* Footer showing target directory for New File / Upload */}
-      <div className="tree-footer">
-        <span className="tree-footer-label">DIR</span>
-        <code className="tree-footer-path">/{targetDir}</code>
-      </div>
-    </aside>
+      {!hideFooter && (
+        <div className="tree-footer">
+          <span className="tree-footer-label">DIR</span>
+          <code className="tree-footer-path">/{targetDir}</code>
+        </div>
+      )}
+    </div>
   );
 };

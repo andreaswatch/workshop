@@ -104,6 +104,15 @@ pre,
   position: relative;
 }
 
+.ws-shell.is-dragging {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.ws-shell.is-dragging iframe {
+  pointer-events: none;
+}
+
 .ws-rail {
   width: 54px;
   flex-shrink: 0;
@@ -179,6 +188,94 @@ pre,
   background: var(--accent);
 }
 
+/* Persistent Left Workshop Explorer Sidebar */
+.ws-left-sidebar {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-rail);
+  flex-shrink: 0;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  transition: width 0.18s ease;
+  z-index: 18;
+}
+
+.ws-left-sidebar.no-transition,
+.ws-ai-sidebar.no-transition {
+  transition: none !important;
+}
+
+.ws-left-sidebar.collapsed-desktop {
+  width: 0 !important;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.ws-left-sidebar.mobile-explorer {
+  width: 100%;
+  height: 100%;
+}
+
+.ws-sidebar-header {
+  height: 36px;
+  padding: 0 8px 0 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--bg-rail);
+  flex-shrink: 0;
+}
+
+.ws-sidebar-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.ws-sidebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.ws-sidebar-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 7px 8px 0;
+  flex-shrink: 0;
+}
+
+.ws-sidebar-search-icon {
+  position: absolute;
+  left: 17px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.ws-sidebar-search-input {
+  width: 100%;
+  padding: 5px 9px 5px 32px;
+  font-size: 12.5px;
+}
+
+.ws-git-pill {
+  padding: 2px 7px;
+  font-size: 11px;
+  gap: 4px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
 .ws-main-area {
   flex: 1;
   min-width: 0;
@@ -227,7 +324,7 @@ pre,
   box-shadow: inset 0 2px 0 var(--accent);
 }
 
-/* Resizer between Workspace & AI Sidebar */
+/* Resizer between Left Sidebar / Workspace / AI Sidebar */
 .ws-resizer {
   width: 5px;
   flex-shrink: 0;
@@ -357,6 +454,62 @@ pre,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ws-mobile-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.ws-mobile-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-rail);
+  color: var(--text-secondary);
+  font-size: 12px;
+  max-width: 170px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ws-mobile-tab.active {
+  background: var(--accent-soft);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ws-mobile-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-mobile-tab-close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  padding: 1px;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.ws-mobile-tab-close:hover {
+  opacity: 1;
+  background: rgba(148, 163, 184, 0.2);
 }
 
 .ws-mobile-stage {
@@ -752,7 +905,7 @@ pre,
   text-decoration: line-through;
 }
 
-/* Unified Workshop Explorer & Editor */
+/* Workshop Explorer Tree (inside Left Sidebar) */
 .files-layout {
   flex: 1;
   min-height: 0;
@@ -761,13 +914,13 @@ pre,
 }
 
 .files-tree-pane {
-  width: 280px;
-  flex-shrink: 0;
-  border-right: 1px solid var(--border-subtle);
+  flex: 1;
+  width: 100%;
   display: flex;
   flex-direction: column;
   background: var(--bg-rail);
   min-height: 0;
+  overflow: hidden;
 }
 
 .tree-mode-bar {
@@ -920,7 +1073,7 @@ pre,
 }
 
 .tree-footer {
-  padding: 6px 10px;
+  padding: 6px 8px;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -928,6 +1081,7 @@ pre,
   font-size: 11px;
   color: var(--text-muted);
   background: var(--bg-canvas);
+  flex-shrink: 0;
 }
 
 .tree-footer-label {
@@ -937,6 +1091,8 @@ pre,
 }
 
 .tree-footer-path {
+  flex: 1;
+  min-width: 0;
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -952,8 +1108,10 @@ pre,
   background: var(--bg-panel);
 }
 
+.editor-breadcrumb-bar,
 .explorer-subbar {
-  padding: 6px 12px;
+  min-height: 38px;
+  padding: 5px 12px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -961,6 +1119,34 @@ pre,
   gap: 10px;
   flex-wrap: wrap;
   background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+
+.sc-subbar {
+  padding: 5px 12px;
+  background: var(--bg-rail);
+}
+
+.crumb-leading-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-right: 3px;
+}
+
+.crumb-dirty {
+  color: var(--amber);
+  font-size: 11.5px;
+  margin-left: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.crumb-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
   flex-shrink: 0;
 }
 

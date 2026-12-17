@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Download, ExternalLink, FolderOpen, Plus, RefreshCw, Save } from "lucide-react";
 import { hostApi } from "../../sdk/hostApi";
 import type { CadFilesPayload, PluginProps } from "../../sdk/types";
+import { type BreadcrumbItem, EditorBreadcrumbBar } from "../../shell/EditorBreadcrumbBar";
+import { useWorkshop } from "../workshop/WorkshopContext";
 
 interface SolidCraftBrowserApi {
   request: (method: string, params?: Record<string, any>) => Promise<any>;
@@ -12,10 +14,12 @@ interface SolidCraftBrowserApi {
 }
 
 export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params, isMobile }) => {
+  const { projectByDir, openDirPath, openSelection } = useWorkshop();
   const [cadInfo, setCadInfo] = useState<CadFilesPayload | null>(null);
   const [updating, setUpdating] = useState(false);
   const [apiReady, setApiReady] = useState(false);
   const [activePath, setActivePath] = useState<string>("");
+  const [displayPath, setDisplayPath] = useState<string>("");
   const [suggestedSavePath, setSuggestedSavePath] = useState<string>("projects/untitled.sc.json");
   const [selectedDropdown, setSelectedDropdown] = useState<string>("");
   const [saving, setSaving] = useState(false);
@@ -151,6 +155,7 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
       if (jsonDesignText !== null && mode === "open") {
         await api.request("document.import", { text: jsonDesignText, name: baseName });
         setActivePath(path);
+        setDisplayPath(path);
         setSuggestedSavePath(path);
         setSelectedDropdown(path);
         host.setContextMeta(panelId, {
@@ -183,6 +188,7 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
         // Never auto-overwrite foreign CAD files or binary .sc containers with JSON document.export.
         const dirPrefix = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "projects/";
         setActivePath("");
+        setDisplayPath(path);
         setSuggestedSavePath(`${dirPrefix}${baseName}.sc.json`);
         setSelectedDropdown(path);
         host.setContextMeta(panelId, {
@@ -221,6 +227,7 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
           await api.request("document.saved", { revision: exported.revision }).catch(() => {});
         }
         setActivePath(targetPath);
+        setDisplayPath(targetPath);
         setSuggestedSavePath(targetPath);
         setSelectedDropdown(targetPath);
         const baseName = targetPath.split("/").pop() || targetPath;
@@ -337,92 +344,132 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
   };
 
   const versionLabel = cadInfo?.solidcraft_tag || cadInfo?.solidcraft_version || "";
+  const effectivePath = (activePath || displayPath || (typeof params?.filePath === "string" ? params.filePath : "")).replace(
+    /^\/+/,
+    ""
+  );
+
+  const breadcrumbs = useMemo<BreadcrumbItem[]>(() => {
+    if (!effectivePath) {
+      return [{ label: "SolidCraft 3D" }, { label: "Untitled Design" }];
+    }
+    const crumbs: BreadcrumbItem[] = [];
+    const parts = effectivePath.split("/");
+    let acc = "";
+    parts.forEach((p, idx) => {
+      acc = acc ? `${acc}/${p}` : p;
+      const targetPath = acc;
+      if (idx < parts.length - 1) {
+        const proj = projectByDir.get(targetPath);
+        crumbs.push({
+          label: proj ? proj.id : p,
+          title: targetPath,
+          onClick: () =>
+            proj ? openSelection({ kind: "project", projectId: proj.id }) : openDirPath(targetPath),
+        });
+      } else {
+        crumbs.push({ label: p, title: effectivePath });
+      }
+    });
+    return crumbs;
+  }, [effectivePath, projectByDir, openSelection, openDirPath]);
 
   return (
     <div className="plugin-root">
-      <div className="plugin-toolbar">
-        <div className="plugin-toolbar-group" style={{ flex: 1, minWidth: 0 }}>
-          {!isMobile && (
-            <>
-              <Box size={16} color="var(--accent)" />
-              <strong>SolidCraft 3D</strong>
-            </>
-          )}
-          {cadInfo?.solidcraft_web_available && (
+      {/* Breadcrumb Bar at the very top of the SolidCraft Editor Tab */}
+      <EditorBreadcrumbBar
+        icon={<Box size={14} color="var(--accent)" />}
+        crumbs={breadcrumbs}
+        badges={
+          cadInfo?.solidcraft_web_available ? (
             <>
               {versionLabel && <span className="badge mono">{versionLabel}</span>}
               <span className={`badge ${apiReady ? "badge-ok" : "badge-warn"}`}>
                 {apiReady ? "API Ready" : "Loading WASM..."}
               </span>
             </>
-          )}
-
-          {cadInfo && cadInfo.files.length > 0 && (
-            <div className="plugin-toolbar-group" style={{ marginLeft: 4 }}>
-              <select
-                className="select"
-                value={selectedDropdown}
-                onChange={(e) => setSelectedDropdown(e.target.value)}
-                style={{ maxWidth: isMobile ? 160 : 280 }}
-              >
-                {cadInfo.files.map((f) => (
-                  <option key={f.path} value={f.path}>
-                    {f.path} ({f.size_kb} KB)
-                  </option>
-                ))}
-              </select>
+          ) : null
+        }
+        actions={
+          <>
+            {cadInfo?.solidcraft_web_available && (
               <button
-                className="btn"
-                disabled={!selectedDropdown || !cadInfo.solidcraft_web_available}
-                onClick={() => openDesignFromServer(selectedDropdown, "open").catch((err) => host.notify(err.message, "warning"))}
-                title="Open selected CAD/design file in SolidCraft (starts a new tab if current design has geometry)"
+                id="btn-sc-save"
+                className="btn btn-primary"
+                disabled={saving || !apiReady}
+                onClick={() => saveDesignToServer().catch((err) => host.notify(err.message, "error"))}
+                title="Export design from SolidCraft and write directly to workshop-data"
               >
-                <FolderOpen size={14} /> {!isMobile && "Open"}
+                <Save size={14} />
+                <span>{saving ? "Saving..." : "Save"}</span>
               </button>
-              <button
-                className="btn"
-                disabled={!selectedDropdown || !cadInfo.solidcraft_web_available}
-                onClick={() => openDesignFromServer(selectedDropdown, "insert").catch((err) => host.notify(err.message, "warning"))}
-                title="Insert selected CAD/mesh file into the active SolidCraft design"
-              >
-                <Plus size={14} /> {!isMobile && "Insert"}
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="plugin-toolbar-group">
-          {cadInfo?.solidcraft_web_available && (
-            <button
-              id="btn-sc-save"
-              className="btn btn-primary"
-              disabled={saving || !apiReady}
-              onClick={() => saveDesignToServer().catch((err) => host.notify(err.message, "error"))}
-              title="Export design from SolidCraft and write directly to workshop-data"
-            >
-              <Save size={14} />
-              <span>{saving ? "Saving..." : "Save"}</span>
+            )}
+            <button className="btn" disabled={updating} onClick={handleInstallOrUpdate}>
+              {cadInfo?.solidcraft_web_available ? <RefreshCw size={14} /> : <Download size={14} />}
+              <span>
+                {updating
+                  ? "Updating..."
+                  : cadInfo?.solidcraft_web_available
+                    ? isMobile
+                      ? "Update"
+                      : "Update SolidCraft"
+                    : "Install SolidCraft Web"}
+              </span>
             </button>
-          )}
-          <button className="btn" disabled={updating} onClick={handleInstallOrUpdate}>
-            {cadInfo?.solidcraft_web_available ? <RefreshCw size={14} /> : <Download size={14} />}
-            <span>
-              {updating
-                ? "Updating..."
-                : cadInfo?.solidcraft_web_available
-                  ? isMobile
-                    ? "Update"
-                    : "Update SolidCraft"
-                  : "Install SolidCraft Web"}
-            </span>
-          </button>
-          {cadInfo?.solidcraft_web_available && (
-            <a className="btn btn-ghost btn-icon" href="/solidcraft/" target="_blank" rel="noopener noreferrer" title="Open SolidCraft standalone">
-              <ExternalLink size={14} />
-            </a>
-          )}
+            {cadInfo?.solidcraft_web_available && (
+              <a
+                className="btn btn-ghost btn-icon"
+                href="/solidcraft/"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open SolidCraft standalone"
+              >
+                <ExternalLink size={14} />
+              </a>
+            )}
+          </>
+        }
+      />
+
+      {/* Slim CAD File Open / Insert Bar */}
+      {cadInfo && cadInfo.files.length > 0 && (
+        <div className="plugin-toolbar sc-subbar">
+          <div className="plugin-toolbar-group" style={{ flex: 1, minWidth: 0 }}>
+            <select
+              className="select"
+              value={selectedDropdown}
+              onChange={(e) => setSelectedDropdown(e.target.value)}
+              style={{ maxWidth: isMobile ? 190 : 340, padding: "4px 8px", fontSize: 12 }}
+            >
+              {cadInfo.files.map((f) => (
+                <option key={f.path} value={f.path}>
+                  {f.path} ({f.size_kb} KB)
+                </option>
+              ))}
+            </select>
+            <button
+              className="btn"
+              disabled={!selectedDropdown || !cadInfo.solidcraft_web_available}
+              onClick={() =>
+                openDesignFromServer(selectedDropdown, "open").catch((err) => host.notify(err.message, "warning"))
+              }
+              title="Open selected CAD/design file in SolidCraft (starts a new tab if current design has geometry)"
+            >
+              <FolderOpen size={13} /> {!isMobile && "Open"}
+            </button>
+            <button
+              className="btn"
+              disabled={!selectedDropdown || !cadInfo.solidcraft_web_available}
+              onClick={() =>
+                openDesignFromServer(selectedDropdown, "insert").catch((err) => host.notify(err.message, "warning"))
+              }
+              title="Insert selected CAD/mesh file into the active SolidCraft design"
+            >
+              <Plus size={13} /> {!isMobile && "Insert"}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {cadInfo?.solidcraft_web_available ? (
         <div className="sc-frame-wrap">

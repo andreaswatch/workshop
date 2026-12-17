@@ -1,26 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft,
   Box,
-  ChevronRight,
   Download,
   Eye,
   FileCode2,
-  FilePlus2,
-  FolderPlus,
-  GitBranch,
-  RefreshCw,
   Save,
-  Search,
   Scissors,
   Trash2,
-  Upload,
-  X,
 } from "lucide-react";
 import { hostApi } from "../../sdk/hostApi";
-import type { FsReadResult, FsTreeNode, GitStatusResult, InventoryPayload, PluginProps } from "../../sdk/types";
+import type { FsReadResult, PluginProps } from "../../sdk/types";
+import { type BreadcrumbItem, EditorBreadcrumbBar } from "../../shell/EditorBreadcrumbBar";
 import { CodeEditor, type LineRange } from "./CodeEditor";
-import { ExplorerTree } from "./ExplorerTree";
 import {
   DirectoryView,
   EntityDetailView,
@@ -29,58 +20,78 @@ import {
   SectionOverview,
   YamlCollectionView,
 } from "./StructuredViews";
+import { useWorkshop } from "./WorkshopContext";
 import {
-  buildSubYamlIndex,
+  defaultTitleForSelection,
   type EntityKind,
   type ExplorerSelection,
   findTreeNode,
   isCadPath,
   isMarkdownPath,
-  parentDirOf,
-  type ParsedTask,
   parseMarkdownTasks,
   type Section,
+  SECTION_LABELS,
   sliceLines,
   spliceLines,
-  type TreeMode,
   type ViewMode,
 } from "./types";
 
-const SECTION_LABELS: Record<Section, string> = {
-  projects: "Projects",
-  machines: "Machines",
-  accessories: "Parts & Tooling",
-  furniture: "Furniture",
-  rooms: "Rooms",
-};
+function resolveInitialSelection(params: Record<string, any>): ExplorerSelection {
+  if (params?.selection && typeof params.selection === "object" && params.selection.kind) {
+    return params.selection as ExplorerSelection;
+  }
+  if (params?.filePath) {
+    return { kind: "file", path: String(params.filePath).replace(/^\/+/, "") };
+  }
+  if (params?.dirPath) {
+    return { kind: "dir", path: String(params.dirPath).replace(/^\/+|\/+$/g, "") };
+  }
+  return { kind: "section", section: "projects" };
+}
 
-const SECTION_DEFAULT_DIRS: Record<Section, string> = {
-  projects: "projects",
-  machines: "specs/machines",
-  accessories: "specs/accessories",
-  furniture: "specs/furniture",
-  rooms: "specs/rooms",
-};
+/**
+ * Pure Workshop Editor Tab (rendered inside the center Dockview tab area, just like SolidCraft).
+ * The left Workshop/Files browser lives in WorkshopSidebar; this tab renders the contextual
+ * Breadcrumb Bar at the very top followed by the structured view or CodeMirror editor.
+ */
+export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params }) => {
+  const {
+    inventory,
+    fsTree,
+    loading,
+    error,
+    query,
+    bySpecFile,
+    singleEntityBySpecFile,
+    projectByDir,
+    loadAll,
+    openSelection,
+    openItemById,
+    openFilePath,
+    toggleTaskInFile,
+    registerEditorHandle,
+    notifyFileSavedAcrossTabs,
+  } = useWorkshop();
 
-export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, isMobile }) => {
-  const [inventory, setInventory] = useState<InventoryPayload | null>(null);
-  const [fsTree, setFsTree] = useState<FsTreeNode | null>(null);
-  const [gitStatus, setGitStatus] = useState<GitStatusResult | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [selection, setSelection] = useState<ExplorerSelection>(() => resolveInitialSelection(params));
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    if (params?.viewMode && ["view", "item-yaml", "source"].includes(params.viewMode)) {
+      return params.viewMode as ViewMode;
+    }
+    if (params?.edit) return "source";
+    const initial = resolveInitialSelection(params);
+    if (initial.kind === "file") {
+      if (bySpecFile.has(initial.path)) return "view";
+      if (isMarkdownPath(initial.path) && initial.path.toLowerCase().endsWith("tasks.md")) return "view";
+      return "source";
+    }
+    return "view";
+  });
 
-  const [treeMode, setTreeMode] = useState<TreeMode>("workshop");
-  const [selection, setSelection] = useState<ExplorerSelection>({ kind: "section", section: "projects" });
-  const [viewMode, setViewMode] = useState<ViewMode>("view");
-  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(
-    () => new Set(["sec:projects", "sec:machines", "sec:accessories", "fs:projects", "fs:specs"])
-  );
-
-  const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [domainFilter, setDomainFilter] = useState("all");
 
-  // Active file & editor draft state
+  // Active file & editor draft state (persisted in RAM across tab switches)
   const [activeFile, setActiveFile] = useState<FsReadResult | null>(null);
   const [fileLoading, setFileLoading] = useState(false);
   const [draftContent, setDraftContent] = useState("");
@@ -95,62 +106,42 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
     error?: string;
   } | null>(null);
 
-  // Git commit modal & mobile pane toggle
-  const [gitModal, setGitModal] = useState<{ diff: string } | null>(null);
-  const [commitMsg, setCommitMsg] = useState("");
-  const [mobileShowContent, setMobileShowContent] = useState(false);
-
-  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const userSwitchedViewModeRef = useRef(Boolean(params?.viewMode || params?.edit));
   const activeFileRef = useRef<FsReadResult | null>(null);
   const draftRef = useRef("");
   const dirtyRef = useRef(false);
   const viewModeRef = useRef<ViewMode>(viewMode);
-  const selectionRef = useRef<ExplorerSelection>(selection);
-  const inventoryRef = useRef<InventoryPayload | null>(inventory);
 
   activeFileRef.current = activeFile;
   draftRef.current = draftContent;
   dirtyRef.current = dirty;
   viewModeRef.current = viewMode;
-  selectionRef.current = selection;
-  inventoryRef.current = inventory;
 
-  const { bySpecFile, singleEntityBySpecFile, projectByDir } = useMemo(
-    () => buildSubYamlIndex(inventory),
-    [inventory]
-  );
-
-  const gitChangedPaths = useMemo(() => {
-    const set = new Set<string>();
-    for (const c of gitStatus?.changes || []) {
-      if (c.path) set.add(c.path);
-    }
-    return set;
-  }, [gitStatus]);
-
-  const loadAll = useCallback(async () => {
-    setError(null);
-    try {
-      const [inv, tree, gs] = await Promise.all([
-        hostApi.fetchInventory(),
-        hostApi.fs.tree("", 7),
-        hostApi.fs.gitStatus().catch(() => null),
-      ]);
-      setInventory(inv);
-      setFsTree(tree);
-      if (gs) setGitStatus(gs);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load workshop data");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
+  // If inventory finished loading after mount and this tab opened a multi-item YAML without explicit mode,
+  // default to the rich Items collection view.
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    if (
+      !userSwitchedViewModeRef.current &&
+      !dirtyRef.current &&
+      selection.kind === "file" &&
+      bySpecFile.has(selection.path) &&
+      viewMode === "source"
+    ) {
+      setViewMode("view");
+    }
+  }, [selection, bySpecFile, viewMode]);
 
-  // Resolve current entity or project object from inventory
+  // If a raw filePath param points to a single-entity spec file and inventory finishes loading, normalize cleanly
+  useEffect(() => {
+    if (selection.kind === "file") {
+      const single = singleEntityBySpecFile.get(selection.path);
+      if (single) {
+        setSelection({ kind: "entity", entityKind: single.entityKind, id: single.id });
+      }
+    }
+  }, [selection, singleEntityBySpecFile]);
+
+  // Resolve current entity or project object from shared inventory
   const selectedProject = useMemo(() => {
     if (selection.kind !== "project" || !inventory) return null;
     return inventory.projects.find((p) => p.id === selection.projectId) || null;
@@ -170,14 +161,14 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
     }
   }, [selection, inventory]);
 
-  // Derive backing file path for the current selection (if any)
+  // Backing file path for the current tab (if any)
   const backingFilePath = useMemo<string | null>(() => {
     if (selection.kind === "file") return selection.path;
     if (selection.kind === "entity") return selectedEntity?.spec_file || null;
     return null;
   }, [selection, selectedEntity]);
 
-  // Derive line range when viewing an entity inside a multi-item YAML
+  // Line range when viewing an entity inside a multi-item YAML
   const activeEntityLineRange = useMemo<LineRange | null>(() => {
     if (selection.kind !== "entity" || !selectedEntity) return null;
     const s = selectedEntity.line_start;
@@ -200,40 +191,6 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
     return activeFile.content;
   }, [activeFile, viewMode, activeEntityLineRange]);
 
-  // Derive target directory for New File / New Folder / Upload
-  const targetDir = useMemo(() => {
-    switch (selection.kind) {
-      case "section":
-        return SECTION_DEFAULT_DIRS[selection.section];
-      case "project":
-        return selectedProject?.dir_path || "projects";
-      case "dir":
-        return selection.path;
-      case "file":
-        return parentDirOf(selection.path);
-      case "entity":
-        return selectedEntity?.spec_file ? parentDirOf(selectedEntity.spec_file) : "specs";
-    }
-  }, [selection, selectedProject, selectedEntity]);
-
-  // Helper to expand ancestor keys in both Workshop & Files trees
-  const expandAncestors = useCallback((path: string, extraKeys: string[] = []) => {
-    setExpandedKeys((prev) => {
-      const next = new Set(prev);
-      for (const k of extraKeys) next.add(k);
-      if (path) {
-        const parts = path.split("/");
-        let acc = "";
-        for (let i = 0; i < parts.length; i++) {
-          acc = acc ? `${acc}/${parts[i]}` : parts[i];
-          next.add(`fs:${acc}`);
-        }
-      }
-      return next;
-    });
-  }, []);
-
-  // Load backing file from VFS
   const loadBackingFile = useCallback(
     async (path: string) => {
       setFileLoading(true);
@@ -251,7 +208,7 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
     [host]
   );
 
-  // Fetch live Moonraker telemetry when selecting a Moonraker-enabled machine
+  // Fetch live Moonraker telemetry when displaying a Moonraker-enabled machine
   const fetchLiveForMachine = useCallback(async (machineId: string) => {
     setLiveTelemetry({ loading: true });
     try {
@@ -296,167 +253,61 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
     setDirty(false);
   }, [editorBaselineContent]);
 
-  // Update AI sidebar / panel context metadata
+  // Update tab title & AI context metadata
   useEffect(() => {
+    const baseTitle = defaultTitleForSelection(selection, inventory);
+    const title = dirty ? `● ${baseTitle}` : baseTitle;
+
     if (selection.kind === "file") {
       host.setContextMeta(panelId, {
-        title: "Workshop",
+        title,
         filePath: selection.path,
         summary: selection.path,
       });
     } else if (selection.kind === "entity") {
       host.setContextMeta(panelId, {
-        title: "Workshop",
+        title,
         filePath: selectedEntity?.spec_file || undefined,
         summary: selectedEntity ? `${selectedEntity.id} · ${selectedEntity.name}` : selection.id,
       });
     } else if (selection.kind === "project") {
       host.setContextMeta(panelId, {
-        title: "Workshop",
+        title,
         filePath: selectedProject?.dir_path ? `${selectedProject.dir_path}/project.yaml` : undefined,
         summary: `Project ${selection.projectId}`,
       });
     } else if (selection.kind === "dir") {
       host.setContextMeta(panelId, {
-        title: "Workshop",
+        title,
         filePath: undefined,
         summary: `/${selection.path}`,
       });
     } else {
       host.setContextMeta(panelId, {
-        title: "Workshop",
+        title,
         filePath: undefined,
         summary: `Workshop · ${SECTION_LABELS[selection.section]}`,
       });
     }
-  }, [host, panelId, selection, selectedEntity, selectedProject]);
+  }, [host, panelId, selection, inventory, selectedEntity, selectedProject, dirty]);
 
-  // Confirm before discarding unsaved edits
   const confirmDiscardIfDirty = useCallback((): boolean => {
     if (!dirtyRef.current) return true;
-    return window.confirm("You have unsaved changes. Discard them?");
+    return window.confirm("You have unsaved changes in this tab. Discard them?");
   }, []);
-
-  // Choose sensible default ViewMode for a new selection
-  const defaultViewModeForSelection = useCallback(
-    (next: ExplorerSelection, forceEdit = false): ViewMode => {
-      if (forceEdit) return "source";
-      if (next.kind === "file") {
-        if (bySpecFile.has(next.path)) return "view";
-        if (isMarkdownPath(next.path) && next.path.toLowerCase().endsWith("tasks.md")) return "view";
-        return "source";
-      }
-      return "view";
-    },
-    [bySpecFile]
-  );
-
-  const handleSelect = useCallback(
-    (next: ExplorerSelection, opts?: { viewMode?: ViewMode; forceEdit?: boolean }) => {
-      if (!confirmDiscardIfDirty()) return;
-      setDirty(false);
-      setSelection(next);
-      setViewMode(opts?.viewMode ?? defaultViewModeForSelection(next, opts?.forceEdit));
-      if (isMobile) setMobileShowContent(true);
-
-      // Keep tree expanded along the selected item's path
-      if (next.kind === "file") {
-        expandAncestors(parentDirOf(next.path), bySpecFile.has(next.path) ? [`yaml:${next.path}`] : []);
-      } else if (next.kind === "dir") {
-        expandAncestors(next.path);
-      } else if (next.kind === "project") {
-        const proj = inventoryRef.current?.projects.find((p) => p.id === next.projectId);
-        expandAncestors(proj?.dir_path || "projects", ["sec:projects", `proj:${next.projectId}`]);
-      } else if (next.kind === "entity") {
-        const secKey =
-          next.entityKind === "machine"
-            ? "sec:machines"
-            : next.entityKind === "accessory"
-              ? "sec:accessories"
-              : next.entityKind === "furniture"
-                ? "sec:furniture"
-                : "sec:rooms";
-        const inv = inventoryRef.current;
-        let specFile = "";
-        if (inv) {
-          if (next.entityKind === "accessory") {
-            specFile = inv.accessories.find((a) => a.id === next.id)?.spec_file || "";
-          } else if (next.entityKind === "furniture") {
-            specFile = (inv.furniture || []).find((f) => f.id === next.id)?.spec_file || "";
-          } else if (next.entityKind === "machine") {
-            specFile = inv.machines.find((m) => m.id === next.id)?.spec_file || "";
-          } else if (next.entityKind === "room") {
-            specFile = (inv.rooms || []).find((r) => r.id === next.id)?.spec_file || "";
-          }
-        }
-        expandAncestors(parentDirOf(specFile), specFile ? [secKey, `yaml:${specFile}`] : [secKey]);
-      }
-    },
-    [confirmDiscardIfDirty, defaultViewModeForSelection, expandAncestors, bySpecFile, isMobile]
-  );
 
   const handleSwitchViewMode = useCallback(
     (nextMode: ViewMode) => {
       if (nextMode === viewModeRef.current) return;
       if (!confirmDiscardIfDirty()) return;
+      userSwitchedViewModeRef.current = true;
       setDirty(false);
       setViewMode(nextMode);
     },
     [confirmDiscardIfDirty]
   );
 
-  const openItemById = useCallback(
-    (id: string): boolean => {
-      const inv = inventoryRef.current;
-      if (!inv) return false;
-      const needle = id.trim().toUpperCase();
-      const proj = inv.projects.find((p) => String(p.id).toUpperCase() === needle);
-      if (proj) {
-        handleSelect({ kind: "project", projectId: proj.id });
-        return true;
-      }
-      const machine = inv.machines.find((m) => String(m.id).toUpperCase() === needle);
-      if (machine) {
-        handleSelect({ kind: "entity", entityKind: "machine", id: machine.id });
-        return true;
-      }
-      const acc = inv.accessories.find((a) => String(a.id).toUpperCase() === needle);
-      if (acc) {
-        handleSelect({ kind: "entity", entityKind: "accessory", id: acc.id });
-        return true;
-      }
-      const furn = (inv.furniture || []).find((f) => String(f.id).toUpperCase() === needle);
-      if (furn) {
-        handleSelect({ kind: "entity", entityKind: "furniture", id: furn.id });
-        return true;
-      }
-      const room = (inv.rooms || []).find((r) => String(r.id).toUpperCase() === needle);
-      if (room) {
-        handleSelect({ kind: "entity", entityKind: "room", id: room.id });
-        return true;
-      }
-      return false;
-    },
-    [handleSelect]
-  );
-
-  const openFilePath = useCallback(
-    (rawPath: string, forceEdit = false) => {
-      const cleaned = rawPath.replace(/^\/+/, "");
-      const single = singleEntityBySpecFile.get(cleaned);
-      if (single) {
-        handleSelect(
-          { kind: "entity", entityKind: single.entityKind, id: single.id },
-          { viewMode: forceEdit ? "source" : "view" }
-        );
-        return;
-      }
-      handleSelect({ kind: "file", path: cleaned }, { forceEdit });
-    },
-    [singleEntityBySpecFile, handleSelect]
-  );
-
-  // Save active file (supports both full-file and focused Item YAML splicing!)
+  // Save active file (supports both full-file and focused Item YAML splicing)
   const saveActiveFile = useCallback(
     async (force = false): Promise<{ ok: boolean; path?: string; etag?: string; error?: string }> => {
       const f = activeFileRef.current;
@@ -475,15 +326,15 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
       try {
         const res = await hostApi.fs.write(f.path, nextFullContent, force ? undefined : f.etag);
         setActiveFile((prev) =>
-          prev
-            ? { ...prev, etag: res.etag, mtime: res.mtime, size: res.size, content: nextFullContent }
-            : prev
+          prev ? { ...prev, etag: res.etag, mtime: res.mtime, size: res.size, content: nextFullContent } : prev
         );
         setDirty(false);
-        host.notify(
-          mode === "item-yaml" ? `Saved item in ${f.path}` : `Saved ${f.path}`,
-          "success"
-        );
+        notifyFileSavedAcrossTabs(panelId, f.path, nextFullContent, {
+          etag: res.etag,
+          mtime: res.mtime,
+          size: res.size,
+        });
+        host.notify(mode === "item-yaml" ? `Saved item in ${f.path}` : `Saved ${f.path}`, "success");
         await loadAll();
         return { ok: true, path: f.path, etag: res.etag };
       } catch (err: any) {
@@ -499,185 +350,8 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
         setSaving(false);
       }
     },
-    [host, loadAll]
+    [host, loadAll, notifyFileSavedAcrossTabs, panelId]
   );
-
-  // Toggle checkbox in tasks.md (both from Project Dashboard and standalone Markdown view)
-  const toggleTaskInFile = useCallback(
-    async (filePath: string, currentMd: string, task: ParsedTask) => {
-      const lines = currentMd.split("\n");
-      const line = lines[task.lineIndex];
-      if (!line) return;
-      lines[task.lineIndex] = task.checked
-        ? line.replace(/\[[xX]\]/, "[ ]")
-        : line.replace(/\[ \]/, "[x]");
-      const nextMd = lines.join("\n");
-      try {
-        const res = await hostApi.fs.write(filePath, nextMd);
-        if (activeFileRef.current?.path === filePath) {
-          setActiveFile((prev) =>
-            prev ? { ...prev, content: nextMd, etag: res.etag, mtime: res.mtime, size: res.size } : prev
-          );
-          setDraftContent(nextMd);
-          setDirty(false);
-        }
-        host.notify(`Updated task in ${filePath.split("/").pop()}`, "success");
-        await loadAll();
-      } catch (err: any) {
-        host.notify(`Failed to save ${filePath}: ${err.message}`, "error");
-      }
-    },
-    [host, loadAll]
-  );
-
-  // React to initial/updated params from shell (openFile / openPlugin)
-  useEffect(() => {
-    if (params?.filePath) {
-      openFilePath(String(params.filePath), Boolean(params.edit));
-    } else if (params?.dirPath) {
-      const dir = String(params.dirPath).replace(/^\/+|\/+$/g, "");
-      const proj = projectByDir.get(dir);
-      if (proj) {
-        handleSelect({ kind: "project", projectId: proj.id });
-      } else {
-        setTreeMode("files");
-        handleSelect({ kind: "dir", path: dir });
-      }
-    }
-    // Only trigger when params themselves change
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params?.filePath, params?.dirPath]);
-
-  // Subscribe to external filesystem changes
-  useEffect(() => {
-    return host.subscribeFsChange((ev) => {
-      loadAll();
-      if (activeFileRef.current && ev.path === activeFileRef.current.path && !dirtyRef.current) {
-        loadBackingFile(ev.path);
-      }
-    });
-  }, [host, loadAll, loadBackingFile]);
-
-  // Register unified AI agent actions (covers all former `workshop` AND `files` actions)
-  useEffect(() => {
-    const handler = async (action: string, actionParams: Record<string, any>) => {
-      switch (action) {
-        case "set_section": {
-          const sec = String(actionParams.section || "projects") as Section;
-          if (!["projects", "accessories", "machines", "furniture", "rooms"].includes(sec)) {
-            throw new Error(`Invalid workshop section '${sec}'`);
-          }
-          handleSelect({ kind: "section", section: sec });
-          return { ok: true, section: sec };
-        }
-        case "search":
-          setQuery(String(actionParams.query ?? ""));
-          return { ok: true, query: String(actionParams.query ?? "") };
-        case "filter":
-          if (actionParams.status !== undefined) setStatusFilter(String(actionParams.status));
-          if (actionParams.domain !== undefined) setDomainFilter(String(actionParams.domain));
-          return { ok: true };
-        case "open_project": {
-          const pid = String(actionParams.id || "");
-          if (!pid) {
-            handleSelect({ kind: "section", section: "projects" });
-          } else {
-            handleSelect({ kind: "project", projectId: pid });
-          }
-          return { ok: true, project_id: pid };
-        }
-        case "open_item": {
-          const id = String(actionParams.id || "");
-          const found = openItemById(id);
-          if (!found) throw new Error(`Workshop item '${id}' not found`);
-          return { ok: true, id };
-        }
-        case "open_file": {
-          const path = String(actionParams.path || "");
-          if (!path) throw new Error("path is required");
-          openFilePath(path, Boolean(actionParams.edit));
-          return { ok: true, path };
-        }
-        case "save_file":
-          return await saveActiveFile(Boolean(actionParams.force));
-        case "reload_file":
-          if (!activeFileRef.current) throw new Error("No file open");
-          await loadBackingFile(activeFileRef.current.path);
-          return { ok: true, path: activeFileRef.current.path };
-        case "reveal_dir": {
-          const dir = String(actionParams.path || "").replace(/^\/+|\/+$/g, "");
-          setTreeMode("files");
-          handleSelect({ kind: "dir", path: dir });
-          return { ok: true, dir };
-        }
-        case "set_view_mode": {
-          const m = String(actionParams.mode || "view") as ViewMode;
-          if (!["view", "item-yaml", "source"].includes(m)) {
-            throw new Error(`Invalid view mode '${m}'`);
-          }
-          handleSwitchViewMode(m);
-          return { ok: true, mode: m };
-        }
-        case "refresh":
-        case "refresh_tree":
-          await loadAll();
-          return { ok: true };
-        default:
-          throw new Error(`Unknown workshop action: ${action}`);
-      }
-    };
-
-    const unsubWorkshop = host.registerActionHandler("workshop", handler);
-    // Backward-compatible alias so MCP/agent calls targeting `files` still work seamlessly
-    const unsubFiles = host.registerActionHandler("files", handler);
-    return () => {
-      unsubWorkshop();
-      unsubFiles();
-    };
-  }, [host, handleSelect, openItemById, openFilePath, saveActiveFile, loadBackingFile, handleSwitchViewMode, loadAll]);
-
-  // File management actions
-  const handleCreateFile = async () => {
-    const base = targetDir ? `${targetDir}/` : "";
-    const rel = window.prompt("New file path (relative to workshop-data):", `${base}notes.md`);
-    if (!rel) return;
-    try {
-      await hostApi.fs.write(rel, "");
-      await loadAll();
-      openFilePath(rel, true);
-      host.notify(`Created ${rel}`, "success");
-    } catch (err: any) {
-      host.notify(`Create failed: ${err.message}`, "error");
-    }
-  };
-
-  const handleCreateFolder = async () => {
-    const base = targetDir ? `${targetDir}/` : "";
-    const rel = window.prompt("New folder path:", `${base}new-folder`);
-    if (!rel) return;
-    try {
-      await hostApi.fs.mkdir(rel);
-      await loadAll();
-      setTreeMode("files");
-      handleSelect({ kind: "dir", path: rel });
-      host.notify(`Created folder ${rel}`, "success");
-    } catch (err: any) {
-      host.notify(`Folder failed: ${err.message}`, "error");
-    }
-  };
-
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    try {
-      const res = await hostApi.fs.upload(targetDir, file);
-      host.notify(`Uploaded ${res.path}`, "success");
-      await loadAll();
-    } catch (err: any) {
-      host.notify(`Upload failed: ${err.message}`, "error");
-    }
-  };
 
   const handleDeleteActiveFile = async () => {
     if (!activeFile) return;
@@ -687,47 +361,48 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
       host.notify(`Deleted ${activeFile.path}`, "warning");
       setActiveFile(null);
       setDirty(false);
-      setSelection({ kind: "dir", path: parentDirOf(activeFile.path) });
       await loadAll();
+      host.closePanel(panelId);
     } catch (err: any) {
       host.notify(`Delete failed: ${err.message}`, "error");
     }
   };
 
-  const openGitModal = async () => {
-    try {
-      const d = await hostApi.fs.gitDiff();
-      setGitModal({ diff: d.diff || "(No unstaged diff; check untracked files below)" });
-    } catch (err: any) {
-      host.notify(`Git diff failed: ${err.message}`, "error");
-    }
-  };
-
-  const handleGitCommit = async () => {
-    if (!commitMsg.trim()) return;
-    try {
-      await hostApi.fs.gitCommit(commitMsg.trim());
-      host.notify("Committed changes to workshop-data", "success");
-      setCommitMsg("");
-      setGitModal(null);
-      await loadAll();
-    } catch (err: any) {
-      host.notify(`Commit failed: ${err.message}`, "error");
-    }
-  };
-
-  const toggleExpand = useCallback((key: string) => {
-    setExpandedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
+  // Subscribe to external filesystem changes for this tab's file
+  useEffect(() => {
+    return host.subscribeFsChange((ev) => {
+      if (activeFileRef.current && ev.path === activeFileRef.current.path && !dirtyRef.current) {
+        loadBackingFile(ev.path);
+      }
     });
-  }, []);
+  }, [host, loadBackingFile]);
 
-  // Determine what view mode tabs are available for current selection
-  const multiYamlItemsForSelectedFile =
-    selection.kind === "file" ? bySpecFile.get(selection.path) || null : null;
+  // Register imperative handle with WorkshopContext so MCP / cross-tab saves work seamlessly
+  useEffect(() => {
+    return registerEditorHandle(panelId, {
+      save: saveActiveFile,
+      reload: async () => {
+        if (!activeFileRef.current) throw new Error("No file open in this tab");
+        await loadBackingFile(activeFileRef.current.path);
+        return { ok: true, path: activeFileRef.current.path };
+      },
+      setViewMode: handleSwitchViewMode,
+      setFilter: ({ status, domain }) => {
+        if (status !== undefined) setStatusFilter(status);
+        if (domain !== undefined) setDomainFilter(domain);
+      },
+      notifyFileSaved: (path, nextContent, meta) => {
+        if (activeFileRef.current?.path === path && !dirtyRef.current) {
+          setActiveFile((prev) =>
+            prev ? { ...prev, content: nextContent, etag: meta.etag, mtime: meta.mtime, size: meta.size } : prev
+          );
+        }
+      },
+    });
+  }, [panelId, registerEditorHandle, saveActiveFile, loadBackingFile, handleSwitchViewMode]);
+
+  // Determine available view modes for this tab
+  const multiYamlItemsForSelectedFile = selection.kind === "file" ? bySpecFile.get(selection.path) || null : null;
 
   const isMarkdownChecklistFile =
     selection.kind === "file" &&
@@ -737,27 +412,32 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
     parseMarkdownTasks(activeFile.content || "").length > 0;
 
   const canShowRichView =
-    selection.kind === "entity" ||
-    Boolean(multiYamlItemsForSelectedFile) ||
-    Boolean(isMarkdownChecklistFile);
+    selection.kind === "entity" || Boolean(multiYamlItemsForSelectedFile) || Boolean(isMarkdownChecklistFile);
 
   const canEditItemSlice = Boolean(selection.kind === "entity" && activeEntityLineRange && backingFilePath);
   const canEditFullFile = Boolean(
-    backingFilePath &&
-      (selection.kind === "entity" || (selection.kind === "file" && activeFile && !activeFile.binary))
+    backingFilePath && (selection.kind === "entity" || (selection.kind === "file" && activeFile && !activeFile.binary))
   );
 
-  const isEditingInCodeMirror =
-    Boolean(activeFile && !activeFile.binary && (viewMode === "source" || viewMode === "item-yaml"));
+  const isEditingInCodeMirror = Boolean(
+    activeFile && !activeFile.binary && (viewMode === "source" || viewMode === "item-yaml")
+  );
 
-  // Build clickable breadcrumbs for right pane header
-  const breadcrumbs = useMemo(() => {
-    const crumbs: Array<{ label: string; onClick?: () => void }> = [];
+  // Build clickable breadcrumbs shown at the very top of this editor tab
+  const breadcrumbs = useMemo<BreadcrumbItem[]>(() => {
+    const crumbs: BreadcrumbItem[] = [];
     if (selection.kind === "section") {
       crumbs.push({ label: SECTION_LABELS[selection.section] });
     } else if (selection.kind === "project") {
-      crumbs.push({ label: "Projects", onClick: () => handleSelect({ kind: "section", section: "projects" }) });
-      crumbs.push({ label: selectedProject ? `${selectedProject.id} · ${selectedProject.title || selectedProject.name}` : selection.projectId });
+      crumbs.push({
+        label: "Projects",
+        onClick: () => openSelection({ kind: "section", section: "projects" }),
+      });
+      crumbs.push({
+        label: selectedProject
+          ? `${selectedProject.id} · ${selectedProject.title || selectedProject.name}`
+          : selection.projectId,
+      });
     } else if (selection.kind === "entity") {
       const sec: Section =
         selection.entityKind === "machine"
@@ -767,17 +447,25 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
             : selection.entityKind === "furniture"
               ? "furniture"
               : "rooms";
-      crumbs.push({ label: SECTION_LABELS[sec], onClick: () => handleSelect({ kind: "section", section: sec }) });
+      crumbs.push({
+        label: SECTION_LABELS[sec],
+        onClick: () => openSelection({ kind: "section", section: sec }),
+      });
       if (selectedEntity?.spec_file && bySpecFile.has(selectedEntity.spec_file)) {
         const sf = selectedEntity.spec_file;
         crumbs.push({
           label: sf.split("/").pop() || sf,
-          onClick: () => handleSelect({ kind: "file", path: sf }),
+          onClick: () => openSelection({ kind: "file", path: sf }),
         });
       }
-      crumbs.push({ label: selectedEntity ? `${selectedEntity.id} · ${selectedEntity.name}` : selection.id });
+      crumbs.push({
+        label: selectedEntity ? `${selectedEntity.id} · ${selectedEntity.name}` : selection.id,
+      });
     } else if (selection.kind === "dir") {
-      crumbs.push({ label: "workshop-data", onClick: () => handleSelect({ kind: "dir", path: "" }) });
+      crumbs.push({
+        label: "workshop-data",
+        onClick: selection.path ? () => openSelection({ kind: "dir", path: "" }) : undefined,
+      });
       const parts = selection.path ? selection.path.split("/") : [];
       let acc = "";
       parts.forEach((p, idx) => {
@@ -785,7 +473,7 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
         const targetPath = acc;
         crumbs.push({
           label: p,
-          onClick: idx < parts.length - 1 ? () => handleSelect({ kind: "dir", path: targetPath }) : undefined,
+          onClick: idx < parts.length - 1 ? () => openSelection({ kind: "dir", path: targetPath }) : undefined,
         });
       });
     } else if (selection.kind === "file") {
@@ -800,8 +488,8 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
             label: proj ? proj.id : p,
             onClick: () =>
               proj
-                ? handleSelect({ kind: "project", projectId: proj.id })
-                : handleSelect({ kind: "dir", path: targetPath }),
+                ? openSelection({ kind: "project", projectId: proj.id })
+                : openSelection({ kind: "dir", path: targetPath }),
           });
         } else {
           crumbs.push({ label: p });
@@ -809,10 +497,7 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
       });
     }
     return crumbs;
-  }, [selection, selectedProject, selectedEntity, bySpecFile, projectByDir, handleSelect]);
-
-  const showTree = !isMobile || !mobileShowContent;
-  const showContent = !isMobile || mobileShowContent;
+  }, [selection, selectedProject, selectedEntity, bySpecFile, projectByDir, openSelection]);
 
   const selectedDirNode = useMemo(() => {
     if (selection.kind !== "dir") return null;
@@ -821,386 +506,216 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId, params, i
 
   return (
     <div className="plugin-root">
-      {/* Unified Top Toolbar */}
-      <div className="plugin-toolbar">
-        <div className="plugin-toolbar-group">
-          {isMobile && mobileShowContent && (
-            <button className="btn" onClick={() => setMobileShowContent(false)}>
-              <ArrowLeft size={14} /> Browse
-            </button>
-          )}
-          <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-            <Search
-              size={14}
-              style={{ position: "absolute", left: 10, color: "var(--text-muted)", pointerEvents: "none" }}
-            />
-            <input
-              id="ws-search-input"
-              className="input"
-              type="search"
-              placeholder="Search ID, name, specs, files..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              style={{ paddingLeft: 30, width: isMobile ? 165 : 230 }}
-            />
-          </div>
-          <button className="btn" title={`New file in /${targetDir}`} onClick={handleCreateFile}>
-            <FilePlus2 size={14} /> {!isMobile && "File"}
-          </button>
-          <button className="btn" title={`New folder in /${targetDir}`} onClick={handleCreateFolder}>
-            <FolderPlus size={14} /> {!isMobile && "Folder"}
-          </button>
-          <button
-            className="btn"
-            title={`Upload file into /${targetDir}`}
-            onClick={() => uploadInputRef.current?.click()}
-          >
-            <Upload size={14} /> {!isMobile && "Upload"}
-          </button>
-          <input ref={uploadInputRef} type="file" style={{ display: "none" }} onChange={handleUpload} />
-        </div>
-
-        <div className="plugin-toolbar-group">
-          {gitStatus?.is_git && (
-            <button
-              id="btn-git-status"
-              className={`btn ${gitStatus.clean ? "" : "badge-warn"}`}
-              onClick={openGitModal}
-              title="Inspect Git status and commit changes in workshop-data"
-            >
-              <GitBranch size={13} />
-              <span>{gitStatus.branch || "git"}</span>
-              {!gitStatus.clean && <span className="mono">({gitStatus.changes.length})</span>}
-            </button>
-          )}
-          <button className="btn btn-ghost btn-icon" title="Reload inventory & files" onClick={loadAll}>
-            <RefreshCw size={14} />
-          </button>
-        </div>
-      </div>
-
-      {/* Unified Master-Detail Split Layout */}
-      <div className="files-layout">
-        {showTree && (
-          <ExplorerTree
-            treeMode={treeMode}
-            onChangeTreeMode={setTreeMode}
-            inventory={inventory}
-            fsTree={fsTree}
-            selection={selection}
-            expandedKeys={expandedKeys}
-            onToggleExpand={toggleExpand}
-            onSelect={(sel) => handleSelect(sel)}
-            bySpecFile={bySpecFile}
-            singleEntityBySpecFile={singleEntityBySpecFile}
-            projectByDir={projectByDir}
-            gitChangedPaths={gitChangedPaths}
-            query={query}
-            targetDir={targetDir}
-          />
-        )}
-
-        {showContent && (
-          <div className="files-editor-pane">
-            {/* Contextual Breadcrumb & Mode Bar */}
-            <div className="explorer-subbar">
-              <div className="explorer-breadcrumbs" aria-label="Breadcrumb">
-                {breadcrumbs.map((c, idx) => (
-                  <React.Fragment key={idx}>
-                    {idx > 0 && <ChevronRight size={13} color="var(--text-muted)" style={{ flexShrink: 0 }} />}
-                    {c.onClick ? (
-                      <button className="crumb-btn" onClick={c.onClick}>
-                        {c.label}
-                      </button>
-                    ) : (
-                      <span className="crumb-current">{c.label}</span>
-                    )}
-                  </React.Fragment>
-                ))}
-                {dirty && <span style={{ color: "var(--amber)", fontSize: 11.5, marginLeft: 6 }}>● modified</span>}
-              </div>
-
-              <div className="plugin-toolbar-group" style={{ flexShrink: 0 }}>
-                {/* View / Item YAML / Full File mode switcher */}
-                {canShowRichView && (canEditItemSlice || canEditFullFile) && (
-                  <div className="segmented-control" role="tablist" aria-label="Content mode">
-                    <button
-                      id="mode-tab-view"
-                      role="tab"
-                      aria-selected={viewMode === "view"}
-                      className={`segmented-btn ${viewMode === "view" ? "active" : ""}`}
-                      onClick={() => handleSwitchViewMode("view")}
-                    >
-                      <Eye size={12} />
-                      <span>
-                        {multiYamlItemsForSelectedFile
-                          ? `Items (${multiYamlItemsForSelectedFile.length})`
-                          : isMarkdownChecklistFile
-                            ? "Checklist"
-                            : "View"}
-                      </span>
-                    </button>
-                    {canEditItemSlice && (
-                      <button
-                        id="mode-tab-item-yaml"
-                        role="tab"
-                        aria-selected={viewMode === "item-yaml"}
-                        className={`segmented-btn ${viewMode === "item-yaml" ? "active" : ""}`}
-                        title={`Edit only ${selectedEntity?.id} (L${activeEntityLineRange?.start}–${activeEntityLineRange?.end})`}
-                        onClick={() => handleSwitchViewMode("item-yaml")}
-                      >
-                        <Scissors size={12} />
-                        <span>Item YAML</span>
-                      </button>
-                    )}
-                    {canEditFullFile && (
-                      <button
-                        id="mode-tab-source"
-                        role="tab"
-                        aria-selected={viewMode === "source"}
-                        className={`segmented-btn ${viewMode === "source" ? "active" : ""}`}
-                        onClick={() => handleSwitchViewMode("source")}
-                      >
-                        <FileCode2 size={12} />
-                        <span>{canEditItemSlice ? "File YAML" : "Source"}</span>
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {isEditingInCodeMirror && (
+      {/* Breadcrumb & Mode Bar at the very top of this Editor Tab */}
+      <EditorBreadcrumbBar
+        crumbs={breadcrumbs}
+        dirty={dirty}
+        actions={
+          <>
+            {canShowRichView && (canEditItemSlice || canEditFullFile) && (
+              <div className="segmented-control" role="tablist" aria-label="Content mode">
+                <button
+                  id="mode-tab-view"
+                  role="tab"
+                  aria-selected={viewMode === "view"}
+                  className={`segmented-btn ${viewMode === "view" ? "active" : ""}`}
+                  onClick={() => handleSwitchViewMode("view")}
+                >
+                  <Eye size={12} />
+                  <span>
+                    {multiYamlItemsForSelectedFile
+                      ? `Items (${multiYamlItemsForSelectedFile.length})`
+                      : isMarkdownChecklistFile
+                        ? "Checklist"
+                        : "View"}
+                  </span>
+                </button>
+                {canEditItemSlice && (
                   <button
-                    id="btn-save-file"
-                    className={`btn ${dirty ? "btn-primary" : ""}`}
-                    disabled={saving || !dirty}
-                    onClick={() => saveActiveFile()}
+                    id="mode-tab-item-yaml"
+                    role="tab"
+                    aria-selected={viewMode === "item-yaml"}
+                    className={`segmented-btn ${viewMode === "item-yaml" ? "active" : ""}`}
+                    title={`Edit only ${selectedEntity?.id} (L${activeEntityLineRange?.start}–${activeEntityLineRange?.end})`}
+                    onClick={() => handleSwitchViewMode("item-yaml")}
                   >
-                    <Save size={14} />
-                    <span>{saving ? "Saving..." : dirty ? "Save" : "Saved"}</span>
+                    <Scissors size={12} />
+                    <span>Item YAML</span>
                   </button>
                 )}
-
-                {backingFilePath && isCadPath(backingFilePath) && (
+                {canEditFullFile && (
                   <button
-                    className="btn btn-primary"
-                    onClick={() => host.openFile(backingFilePath, "solidcraft")}
+                    id="mode-tab-source"
+                    role="tab"
+                    aria-selected={viewMode === "source"}
+                    className={`segmented-btn ${viewMode === "source" ? "active" : ""}`}
+                    onClick={() => handleSwitchViewMode("source")}
                   >
-                    <Box size={14} /> Open in 3D
+                    <FileCode2 size={12} />
+                    <span>{canEditItemSlice ? "File YAML" : "Source"}</span>
                   </button>
-                )}
-
-                {activeFile && (
-                  <a
-                    className="btn btn-ghost btn-icon"
-                    href={hostApi.fs.rawUrl(activeFile.path)}
-                    download={activeFile.name}
-                    title={`Download ${activeFile.name}`}
-                  >
-                    <Download size={13} />
-                  </a>
-                )}
-
-                {selection.kind === "file" && activeFile && (
-                  <button
-                    className="btn btn-danger btn-icon"
-                    title={`Delete ${activeFile.path}`}
-                    onClick={handleDeleteActiveFile}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Right Pane Main Body */}
-            {loading && !inventory ? (
-              <div className="empty-state">Loading workshop workspace...</div>
-            ) : error && !inventory ? (
-              <div className="empty-state" style={{ color: "#fca5a5" }}>
-                {error}
-              </div>
-            ) : isEditingInCodeMirror && activeFile ? (
-              <>
-                {viewMode === "item-yaml" && activeEntityLineRange && (
-                  <div className="slice-banner">
-                    <span>
-                      Focused YAML slice for <strong>{selectedEntity?.id}</strong> in{" "}
-                      <code>{activeFile.path}</code> (lines {activeEntityLineRange.start}–{activeEntityLineRange.end}).
-                      Saving updates only this item and preserves the rest of the file.
-                    </span>
-                  </div>
-                )}
-                <CodeEditor
-                  filePath={activeFile.path}
-                  docKey={`${activeFile.path}:${activeFile.etag}:${viewMode}:${
-                    viewMode === "item-yaml"
-                      ? `${activeEntityLineRange?.start}-${activeEntityLineRange?.end}`
-                      : "full"
-                  }`}
-                  initialContent={editorBaselineContent}
-                  highlightRange={viewMode === "source" ? activeEntityLineRange : null}
-                  onChange={(val) => {
-                    setDraftContent(val);
-                    setDirty(val !== editorBaselineContent);
-                  }}
-                  onSave={() => {
-                    saveActiveFile();
-                  }}
-                />
-              </>
-            ) : (
-              <div className="plugin-scroll">
-                {selection.kind === "section" && inventory && (
-                  <SectionOverview
-                    section={selection.section}
-                    inventory={inventory}
-                    query={query}
-                    statusFilter={statusFilter}
-                    domainFilter={domainFilter}
-                    onStatusFilter={setStatusFilter}
-                    onDomainFilter={setDomainFilter}
-                    onSelect={(sel) => handleSelect(sel)}
-                  />
-                )}
-
-                {selection.kind === "project" && selectedProject && (
-                  <ProjectDetailView
-                    project={selectedProject}
-                    onOpenId={openItemById}
-                    onOpenFileInline={(path, edit) => openFilePath(path, Boolean(edit))}
-                    onOpenCad={(path) => host.openFile(path, "solidcraft")}
-                    onToggleTask={(proj, task) => {
-                      if (proj.tasks_path) {
-                        toggleTaskInFile(proj.tasks_path, String(proj.tasks_md || ""), task);
-                      }
-                    }}
-                  />
-                )}
-
-                {selection.kind === "entity" && selectedEntity && (
-                  <EntityDetailView
-                    entityKind={selection.entityKind}
-                    entity={selectedEntity}
-                    liveTelemetry={liveTelemetry}
-                    onRefreshLive={
-                      selection.entityKind === "machine"
-                        ? () => fetchLiveForMachine(selectedEntity.id)
-                        : undefined
-                    }
-                    onOpenId={openItemById}
-                    onEditItemYaml={canEditItemSlice ? () => handleSwitchViewMode("item-yaml") : undefined}
-                    onEditFullYaml={backingFilePath ? () => handleSwitchViewMode("source") : undefined}
-                  />
-                )}
-
-                {selection.kind === "dir" && selectedDirNode && (
-                  <DirectoryView
-                    node={selectedDirNode}
-                    bySpecFile={bySpecFile}
-                    onSelect={(sel) => handleSelect(sel)}
-                    onOpenCad={(path) => host.openFile(path, "solidcraft")}
-                  />
-                )}
-
-                {selection.kind === "file" && (
-                  <>
-                    {multiYamlItemsForSelectedFile ? (
-                      <YamlCollectionView
-                        specFile={selection.path}
-                        items={multiYamlItemsForSelectedFile}
-                        query={query}
-                        onSelectEntity={(entityKind: EntityKind, id: string) =>
-                          handleSelect({ kind: "entity", entityKind, id })
-                        }
-                        onOpenSource={() => handleSwitchViewMode("source")}
-                      />
-                    ) : fileLoading ? (
-                      <div className="empty-state">Loading {selection.path}...</div>
-                    ) : activeFile ? (
-                      <FileRichPreview
-                        file={activeFile}
-                        onToggleMarkdownTask={
-                          isMarkdownChecklistFile
-                            ? (task) => toggleTaskInFile(activeFile.path, activeFile.content || "", task)
-                            : undefined
-                        }
-                        onOpenCad={(path) => host.openFile(path, "solidcraft")}
-                        onEditSource={() => handleSwitchViewMode("source")}
-                      />
-                    ) : (
-                      <div className="empty-state">Could not load file.</div>
-                    )}
-                  </>
                 )}
               </div>
             )}
-          </div>
-        )}
-      </div>
 
-      {/* Git Status & Commit Modal */}
-      {gitModal && (
-        <div className="ws-modal-backdrop" onClick={() => setGitModal(null)}>
-          <div className="ws-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="ws-modal-head">
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <GitBranch size={16} />
-                <h2 style={{ margin: 0, fontSize: 15 }}>workshop-data Git ({gitStatus?.branch})</h2>
-              </div>
-              <button className="btn btn-ghost btn-icon" onClick={() => setGitModal(null)}>
-                <X size={16} />
+            {isEditingInCodeMirror && (
+              <button
+                id="btn-save-file"
+                className={`btn ${dirty ? "btn-primary" : ""}`}
+                disabled={saving || !dirty}
+                onClick={() => saveActiveFile()}
+              >
+                <Save size={14} />
+                <span>{saving ? "Saving..." : dirty ? "Save" : "Saved"}</span>
               </button>
-            </div>
-            <div className="ws-modal-body">
-              <div>
-                <strong style={{ display: "block", marginBottom: 6 }}>
-                  Changed Files ({gitStatus?.changes.length || 0})
-                </strong>
-                {gitStatus?.changes.length ? (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    {gitStatus.changes.map((c) => (
-                      <div
-                        key={c.path}
-                        className="file-row mono"
-                        style={{ fontSize: 12, justifyContent: "flex-start" }}
-                        onClick={() => {
-                          setGitModal(null);
-                          openFilePath(c.path, true);
-                        }}
-                      >
-                        <span className="badge badge-warn">{c.status}</span>
-                        <span>{c.path}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="ws-card-sub">Working tree is clean.</div>
-                )}
-              </div>
+            )}
 
-              {gitStatus && !gitStatus.clean && (
-                <div style={{ display: "flex", gap: 8 }}>
-                  <input
-                    className="input"
-                    style={{ flex: 1 }}
-                    placeholder="Commit message (e.g. update project specs)"
-                    value={commitMsg}
-                    onChange={(e) => setCommitMsg(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleGitCommit();
-                    }}
-                  />
-                  <button className="btn btn-primary" disabled={!commitMsg.trim()} onClick={handleGitCommit}>
-                    Commit Locally
-                  </button>
-                </div>
+            {backingFilePath && isCadPath(backingFilePath) && (
+              <button className="btn btn-primary" onClick={() => host.openFile(backingFilePath, "solidcraft")}>
+                <Box size={14} /> Open in 3D
+              </button>
+            )}
+
+            {activeFile && (
+              <a
+                className="btn btn-ghost btn-icon"
+                href={hostApi.fs.rawUrl(activeFile.path)}
+                download={activeFile.name}
+                title={`Download ${activeFile.name}`}
+              >
+                <Download size={13} />
+              </a>
+            )}
+
+            {selection.kind === "file" && activeFile && (
+              <button
+                className="btn btn-danger btn-icon"
+                title={`Delete ${activeFile.path}`}
+                onClick={handleDeleteActiveFile}
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
+          </>
+        }
+      />
+
+      {/* Editor Tab Body */}
+      {loading && !inventory ? (
+        <div className="empty-state">Loading workshop workspace...</div>
+      ) : error && !inventory ? (
+        <div className="empty-state" style={{ color: "#fca5a5" }}>
+          {error}
+        </div>
+      ) : isEditingInCodeMirror && activeFile ? (
+        <>
+          {viewMode === "item-yaml" && activeEntityLineRange && (
+            <div className="slice-banner">
+              <span>
+                Focused YAML slice for <strong>{selectedEntity?.id}</strong> in <code>{activeFile.path}</code> (lines{" "}
+                {activeEntityLineRange.start}–{activeEntityLineRange.end}). Saving updates only this item and preserves
+                the rest of the file.
+              </span>
+            </div>
+          )}
+          <CodeEditor
+            filePath={activeFile.path}
+            docKey={`${activeFile.path}:${activeFile.etag}:${viewMode}:${
+              viewMode === "item-yaml" ? `${activeEntityLineRange?.start}-${activeEntityLineRange?.end}` : "full"
+            }`}
+            initialContent={editorBaselineContent}
+            highlightRange={viewMode === "source" ? activeEntityLineRange : null}
+            onChange={(val) => {
+              setDraftContent(val);
+              setDirty(val !== editorBaselineContent);
+            }}
+            onSave={() => {
+              saveActiveFile();
+            }}
+          />
+        </>
+      ) : (
+        <div className="plugin-scroll">
+          {selection.kind === "section" && inventory && (
+            <SectionOverview
+              section={selection.section}
+              inventory={inventory}
+              query={query}
+              statusFilter={statusFilter}
+              domainFilter={domainFilter}
+              onStatusFilter={setStatusFilter}
+              onDomainFilter={setDomainFilter}
+              onSelect={(sel) => openSelection(sel)}
+            />
+          )}
+
+          {selection.kind === "project" && selectedProject && (
+            <ProjectDetailView
+              project={selectedProject}
+              onOpenId={openItemById}
+              onOpenFileInline={(path, edit) => openFilePath(path, Boolean(edit))}
+              onOpenCad={(path) => host.openFile(path, "solidcraft")}
+              onToggleTask={(proj, task) => {
+                if (proj.tasks_path) {
+                  toggleTaskInFile(proj.tasks_path, String(proj.tasks_md || ""), task);
+                }
+              }}
+            />
+          )}
+
+          {selection.kind === "entity" && selectedEntity && (
+            <EntityDetailView
+              entityKind={selection.entityKind}
+              entity={selectedEntity}
+              liveTelemetry={liveTelemetry}
+              onRefreshLive={
+                selection.entityKind === "machine" ? () => fetchLiveForMachine(selectedEntity.id) : undefined
+              }
+              onOpenId={openItemById}
+              onEditItemYaml={canEditItemSlice ? () => handleSwitchViewMode("item-yaml") : undefined}
+              onEditFullYaml={backingFilePath ? () => handleSwitchViewMode("source") : undefined}
+            />
+          )}
+
+          {selection.kind === "dir" && selectedDirNode && (
+            <DirectoryView
+              node={selectedDirNode}
+              bySpecFile={bySpecFile}
+              onSelect={(sel) => openSelection(sel)}
+              onOpenCad={(path) => host.openFile(path, "solidcraft")}
+            />
+          )}
+
+          {selection.kind === "file" && (
+            <>
+              {multiYamlItemsForSelectedFile ? (
+                <YamlCollectionView
+                  specFile={selection.path}
+                  items={multiYamlItemsForSelectedFile}
+                  query={query}
+                  onSelectEntity={(entityKind: EntityKind, id: string) =>
+                    openSelection({ kind: "entity", entityKind, id })
+                  }
+                  onOpenSource={() => handleSwitchViewMode("source")}
+                />
+              ) : fileLoading ? (
+                <div className="empty-state">Loading {selection.path}...</div>
+              ) : activeFile ? (
+                <FileRichPreview
+                  file={activeFile}
+                  onToggleMarkdownTask={
+                    isMarkdownChecklistFile
+                      ? (task) => toggleTaskInFile(activeFile.path, activeFile.content || "", task)
+                      : undefined
+                  }
+                  onOpenCad={(path) => host.openFile(path, "solidcraft")}
+                  onEditSource={() => handleSwitchViewMode("source")}
+                />
+              ) : (
+                <div className="empty-state">Could not load file.</div>
               )}
-
-              <pre className="ws-pre" style={{ maxHeight: 300 }}>
-                {gitModal.diff}
-              </pre>
-            </div>
-          </div>
+            </>
+          )}
         </div>
       )}
     </div>

@@ -12,6 +12,67 @@ export type ExplorerSelection =
   | { kind: "dir"; path: string }
   | { kind: "file"; path: string };
 
+export const SECTION_LABELS: Record<Section, string> = {
+  projects: "Projects",
+  machines: "Machines",
+  accessories: "Parts & Tooling",
+  furniture: "Furniture",
+  rooms: "Rooms",
+};
+
+export const SECTION_DEFAULT_DIRS: Record<Section, string> = {
+  projects: "projects",
+  machines: "specs/machines",
+  accessories: "specs/accessories",
+  furniture: "specs/furniture",
+  rooms: "specs/rooms",
+};
+
+export function panelIdForSelection(sel: ExplorerSelection): string {
+  switch (sel.kind) {
+    case "section":
+      return `ws:section:${sel.section}`;
+    case "project":
+      return `ws:project:${sel.projectId}`;
+    case "entity":
+      return `ws:entity:${sel.entityKind}:${sel.id}`;
+    case "dir":
+      return `ws:dir:${sel.path || "__root__"}`;
+    case "file":
+      return `ws:file:${sel.path}`;
+  }
+}
+
+export function defaultTitleForSelection(
+  sel: ExplorerSelection,
+  inventory: InventoryPayload | null
+): string {
+  switch (sel.kind) {
+    case "section":
+      return SECTION_LABELS[sel.section];
+    case "project": {
+      const proj = inventory?.projects.find((p) => p.id === sel.projectId);
+      const name = proj?.title || proj?.name;
+      return name ? `${sel.projectId} · ${name}` : sel.projectId;
+    }
+    case "entity": {
+      let ent: Record<string, any> | undefined;
+      if (inventory) {
+        if (sel.entityKind === "machine") ent = inventory.machines.find((m) => m.id === sel.id);
+        else if (sel.entityKind === "accessory") ent = inventory.accessories.find((a) => a.id === sel.id);
+        else if (sel.entityKind === "furniture") ent = (inventory.furniture || []).find((f) => f.id === sel.id);
+        else if (sel.entityKind === "room") ent = (inventory.rooms || []).find((r) => r.id === sel.id);
+      }
+      return ent?.name ? `${sel.id} · ${ent.name}` : sel.id;
+    }
+    case "dir":
+      return sel.path ? sel.path.split("/").pop() || sel.path : "workshop-data";
+    case "file":
+      return sel.path.split("/").pop() || sel.path;
+  }
+}
+
+
 export interface VirtualYamlItem {
   id: string;
   name: string;

@@ -7,6 +7,7 @@ interface AiSidebarProps {
   isMobile: boolean;
   open: boolean;
   width: number;
+  draggingResizer?: boolean;
   bridgeStatus: BridgeStatus;
   activeContextLabel: string;
   onClose: () => void;
@@ -17,6 +18,7 @@ export const AiSidebar: React.FC<AiSidebarProps> = ({
   isMobile,
   open,
   width,
+  draggingResizer = false,
   bridgeStatus,
   activeContextLabel,
   onClose,
@@ -38,7 +40,7 @@ export const AiSidebar: React.FC<AiSidebarProps> = ({
 
   const cls = isMobile
     ? `ws-ai-sidebar mobile-drawer ${open ? "open" : ""}`
-    : `ws-ai-sidebar ${open ? "" : "collapsed-desktop"}`;
+    : `ws-ai-sidebar ${open ? "" : "collapsed-desktop"} ${draggingResizer ? "no-transition" : ""}`;
 
   return (
     <aside
