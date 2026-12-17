@@ -36,6 +36,12 @@ def test_inventory_and_isolation_headers(tmp_path: Path) -> None:
     inv = r_inv.json()
     assert inv["counts"]["machines"] >= 1
     assert inv["counts"]["accessories"] >= 1
+    # Multi-item YAML accessories must expose exact 1-indexed line ranges for sub-YAML browsing/editing
+    first_acc = inv["accessories"][0]
+    assert isinstance(first_acc["line_start"], int) and first_acc["line_start"] >= 1
+    assert isinstance(first_acc["line_end"], int) and first_acc["line_end"] >= first_acc["line_start"]
+    spec_lines = (data_dir / first_acc["spec_file"]).read_text(encoding="utf-8").splitlines()
+    assert f"id: {first_acc['id']}" in spec_lines[first_acc["line_start"] - 1]
 
 
 def test_pwa_manifest_and_icons(tmp_path: Path) -> None:
@@ -138,8 +144,13 @@ def test_dropin_plugin_discovery_and_serving(tmp_path: Path) -> None:
 
     r_list = client.get("/api/plugins")
     assert r_list.status_code == 200
-    ids = [p["id"] for p in r_list.json()["plugins"]]
-    assert {"workshop", "files", "solidcraft", "gcode-preview"}.issubset(set(ids))
+    plugins = r_list.json()["plugins"]
+    ids = {p["id"] for p in plugins}
+    assert {"workshop", "solidcraft", "gcode-preview"}.issubset(ids)
+    assert "files" not in ids
+    ws_plugin = next(p for p in plugins if p["id"] == "workshop")
+    assert ".yaml" in ws_plugin["fileExtensions"]
+    assert "open_file" in {a["name"] for a in ws_plugin["agentActions"]}
 
     r_asset = client.get("/plugins/gcode-preview/index.html")
     assert r_asset.status_code == 200

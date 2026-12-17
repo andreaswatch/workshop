@@ -106,7 +106,7 @@ def ui_open_plugin(
     """Open or focus a plugin in the live browser UI.
 
     Args:
-        plugin_id: Plugin identifier (e.g. 'workshop', 'files', 'solidcraft', or a drop-in plugin ID).
+        plugin_id: Plugin identifier (e.g. 'workshop', 'solidcraft', or a drop-in plugin ID; 'files' aliases to 'workshop').
         params: Optional initial parameters passed to the plugin.
         position: Optional desktop Dockview placement ('active', 'right', 'left', 'bottom').
         client_id: Optional target browser client_id (defaults to the most recently active client).
@@ -124,7 +124,7 @@ def ui_open_file(
     plugin_id: str | None = None,
     client_id: str | None = None,
 ) -> dict[str, Any]:
-    """Open a file from workshop-data in its registered plugin (e.g. .sc in SolidCraft, .yaml/.md in Files & Editor).
+    """Open a file from workshop-data in its registered plugin (e.g. .sc in SolidCraft, .yaml/.md/code in Workshop).
 
     Args:
         path: Path relative to workshop-data (e.g. 'projects/P-004-cnc-controller/CNC_Speed_Console_ESP32OnPCB.sc').
@@ -163,7 +163,7 @@ def ui_call_plugin(
       - plugin_id='workshop', action='set_section', params={'section': 'machines'}
       - plugin_id='workshop', action='open_project', params={'id': 'P-004'}
       - plugin_id='workshop', action='open_item', params={'id': 'M-001'}
-      - plugin_id='files', action='open_file', params={'path': 'index.yaml'}
+      - plugin_id='workshop', action='open_file', params={'path': 'index.yaml'}
       - plugin_id='solidcraft', action='execute', params={'command': 'solid.box', 'params': {'length': 30, 'width': 20, 'height': 10}}
     """
     return _bridge_call(

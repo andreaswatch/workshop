@@ -13,7 +13,6 @@ import { hostApi } from "../sdk/hostApi";
 import { IframePluginHost } from "../sdk/IframePluginHost";
 import type { AppConfig, HostBridge, PluginActionHandler, PluginManifest, PluginProps, ToastLevel } from "../sdk/types";
 import { WorkshopPlugin } from "../plugins/workshop/WorkshopPlugin";
-import { FilesPlugin } from "../plugins/files/FilesPlugin";
 import { SolidCraftPlugin } from "../plugins/solidcraft/SolidCraftPlugin";
 import { AiSidebar } from "./AiSidebar";
 import { PluginIcon } from "./PluginIcon";
@@ -36,15 +35,37 @@ interface OpenPanelRecord {
 
 const BUILTIN_COMPONENTS: Record<string, React.FC<PluginProps>> = {
   workshop: WorkshopPlugin,
-  files: FilesPlugin,
   solidcraft: SolidCraftPlugin,
 };
 
 const FALLBACK_PLUGINS: PluginManifest[] = [
-  { id: "workshop", name: "Workshop", shortName: "Workshop", icon: "wrench", kind: "builtin", singleton: true, order: 10, fileExtensions: [] },
-  { id: "files", name: "Files & Editor", shortName: "Files", icon: "folder-tree", kind: "builtin", singleton: false, order: 20, fileExtensions: [".yaml", ".yml", ".md", ".json", ".txt", ".py", ".ts", ".js"] },
-  { id: "solidcraft", name: "SolidCraft 3D", shortName: "3D CAD", icon: "box", kind: "builtin", singleton: true, coopIsolated: true, order: 30, fileExtensions: [".sc", ".sc.json", ".step", ".stp", ".igs", ".iges", ".stl", ".glb", ".gltf", ".3mf", ".obj"] },
+  {
+    id: "workshop",
+    name: "Workshop",
+    shortName: "Workshop",
+    icon: "wrench",
+    kind: "builtin",
+    singleton: true,
+    order: 10,
+    fileExtensions: [".yaml", ".yml", ".md", ".json", ".txt", ".py", ".ts", ".js"],
+  },
+  {
+    id: "solidcraft",
+    name: "SolidCraft 3D",
+    shortName: "3D CAD",
+    icon: "box",
+    kind: "builtin",
+    singleton: true,
+    coopIsolated: true,
+    order: 30,
+    fileExtensions: [".sc", ".sc.json", ".step", ".stp", ".igs", ".iges", ".stl", ".glb", ".gltf", ".3mf", ".obj"],
+  },
 ];
+
+function normalizePluginId(pluginId: string): string {
+  // Backward-compatible alias after merging Files & Editor into Workshop
+  return pluginId === "files" ? "workshop" : pluginId;
+}
 
 function useIsMobile() {
   const [mobile, setMobile] = useState(() => window.innerWidth < 768);
@@ -60,7 +81,8 @@ function useIsMobile() {
 
 function matchPluginForFile(plugins: PluginManifest[], path: string, overrideId?: string): PluginManifest {
   if (overrideId) {
-    const found = plugins.find((p) => p.id === overrideId);
+    const normalized = normalizePluginId(overrideId);
+    const found = plugins.find((p) => p.id === normalized);
     if (found) return found;
   }
   const lower = path.toLowerCase();
@@ -74,7 +96,7 @@ function matchPluginForFile(plugins: PluginManifest[], path: string, overrideId?
     }
   }
   if (best) return best.plugin;
-  return plugins.find((p) => p.id === "files") || plugins[0];
+  return plugins.find((p) => p.id === "workshop") || plugins[0];
 }
 
 export const WorkspaceShell: React.FC = () => {
@@ -165,7 +187,8 @@ export const WorkspaceShell: React.FC = () => {
 
   const openPlugin = useCallback(
     (pluginId: string, params: Record<string, any> = {}, position?: string) => {
-      const plugin = pluginsRef.current.find((p) => p.id === pluginId);
+      const normalizedId = normalizePluginId(pluginId);
+      const plugin = pluginsRef.current.find((p) => p.id === normalizedId);
       if (!plugin) {
         notify(`Plugin '${pluginId}' is not installed.`, "error");
         return;
@@ -323,7 +346,8 @@ export const WorkspaceShell: React.FC = () => {
           return { ok: true };
         }
         case "plugin.call": {
-          const pid = String(params.plugin_id || "");
+          const rawPid = String(params.plugin_id || "");
+          const pid = normalizePluginId(rawPid);
           const action = String(params.action || "");
           if (!pid || !action) throw new Error("plugin_id and action are required");
 
@@ -336,7 +360,7 @@ export const WorkspaceShell: React.FC = () => {
             }
           }
           const handler = actionHandlersRef.current.get(pid);
-          if (!handler) throw new Error(`Plugin '${pid}' is not active or has no action handler`);
+          if (!handler) throw new Error(`Plugin '${rawPid}' is not active or has no action handler`);
           return await handler(action, params.params || {});
         }
         default:

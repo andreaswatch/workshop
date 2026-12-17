@@ -39,6 +39,60 @@ def load_yaml_file(path: Path) -> dict:
         return yaml.safe_load(fh) or {}
 
 
+def extract_yaml_item_line_ranges(path: Path) -> dict[str, tuple[int, int]]:
+    """Return 1-indexed inclusive (line_start, line_end) ranges for entries in a top-level `items:` list."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        root = yaml.compose(text)
+    except Exception:
+        return {}
+    if not isinstance(root, yaml.MappingNode):
+        return {}
+
+    lines = text.splitlines()
+    ranges: dict[str, tuple[int, int]] = {}
+    top_items = root.value
+    for idx, (k_node, v_node) in enumerate(top_items):
+        if k_node.value != "items" or not isinstance(v_node, yaml.SequenceNode):
+            continue
+        section_end = top_items[idx + 1][0].start_mark.line if idx + 1 < len(top_items) else len(lines)
+        starts: list[tuple[yaml.Node, int]] = []
+        for elem in v_node.value:
+            start = elem.start_mark.line + 1
+            if start > 1 and not lines[start - 1].lstrip().startswith("-"):
+                prev = start - 1
+                while prev >= 1 and lines[prev - 1].strip() == "":
+                    prev -= 1
+                if prev >= 1 and lines[prev - 1].lstrip().startswith("-"):
+                    start = prev
+            starts.append((elem, start))
+
+        for i, (elem, start) in enumerate(starts):
+            if not isinstance(elem, yaml.MappingNode):
+                continue
+            item_id: str | None = None
+            for ek, ev in elem.value:
+                if ek.value == "id" and isinstance(ev, yaml.ScalarNode):
+                    item_id = str(ev.value)
+                    break
+            if not item_id:
+                continue
+            raw_end = starts[i + 1][1] - 1 if i + 1 < len(starts) else section_end
+            bullet_indent = len(lines[start - 1]) - len(lines[start - 1].lstrip(" "))
+            end = min(max(start, raw_end), len(lines))
+            while end > start:
+                ln = lines[end - 1]
+                stripped = ln.strip()
+                if stripped == "":
+                    end -= 1
+                elif stripped.startswith("#") and (len(ln) - len(ln.lstrip(" "))) <= bullet_indent:
+                    end -= 1
+                else:
+                    break
+            ranges[item_id] = (start, end)
+    return ranges
+
+
 def _list_project_files(data_dir: Path, project_dir: Path, max_files: int = 200) -> list[dict]:
     if not project_dir.exists() or not project_dir.is_dir():
         return []
@@ -101,14 +155,18 @@ def build_inventory_payload(data_dir: Path) -> dict:
         acc_path = Path(acc_file)
         rel_path = acc_path.relative_to(data_dir).as_posix()
         acc_data = load_yaml_file(acc_path)
+        line_ranges = extract_yaml_item_line_ranges(acc_path)
         domain = acc_data.get("domain") or acc_path.stem.replace("-", " ").title()
         accessory_domains[rel_path] = domain
         for item in acc_data.get("items", []):
             if "id" in item:
+                rng = line_ranges.get(str(item["id"]))
                 accessory_details_by_id[item["id"]] = {
                     "domain": domain,
                     "spec_file": rel_path,
                     "item": item,
+                    "line_start": rng[0] if rng else None,
+                    "line_end": rng[1] if rng else None,
                 }
 
     accessories: list[dict] = []
@@ -128,6 +186,8 @@ def build_inventory_payload(data_dir: Path) -> dict:
                 "category": item.get("category", "Uncategorized"),
                 "domain": domain,
                 "spec_file": spec_rel,
+                "line_start": detail_wrap.get("line_start"),
+                "line_end": detail_wrap.get("line_end"),
                 "stock": item.get("stock", {}),
                 "source": item.get("source", {}),
                 "specs": item.get("specs", {}),
@@ -141,13 +201,17 @@ def build_inventory_payload(data_dir: Path) -> dict:
         furn_path = Path(furn_file)
         rel_path = furn_path.relative_to(data_dir).as_posix()
         furn_data = load_yaml_file(furn_path)
+        line_ranges = extract_yaml_item_line_ranges(furn_path)
         domain = furn_data.get("domain") or furn_path.stem.replace("-", " ").title()
         for item in furn_data.get("items", []):
             if "id" in item:
+                rng = line_ranges.get(str(item["id"]))
                 furniture_details_by_id[item["id"]] = {
                     "domain": domain,
                     "spec_file": rel_path,
                     "item": item,
+                    "line_start": rng[0] if rng else None,
+                    "line_end": rng[1] if rng else None,
                 }
 
     furniture: list[dict] = []
@@ -164,6 +228,8 @@ def build_inventory_payload(data_dir: Path) -> dict:
                 "status": entry.get("status") or item.get("status", "in_place"),
                 "room_ref": entry.get("room_ref") or item.get("room_ref"),
                 "spec_file": spec_rel,
+                "line_start": detail_wrap.get("line_start"),
+                "line_end": detail_wrap.get("line_end"),
                 "details": item,
             }
         )
