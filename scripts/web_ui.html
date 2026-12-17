@@ -598,22 +598,62 @@
           )
           .join("");
 
+        const verLabel = cad.solidcraft_tag || cad.solidcraft_version || "";
+        const toolbar = `
+          <div class="live-box" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong>SolidCraft Web (WASM)</strong>
+              ${
+                cad.solidcraft_web_available
+                  ? `<span class="pill" style="margin-left:8px;">${esc(verLabel || "installed")}</span>`
+                  : `<span class="card-sub" style="margin-left:8px;">Not installed yet</span>`
+              }
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              ${cad.solidcraft_web_available ? `<a href="/solidcraft/" target="_blank" rel="noopener" style="font-size:0.84rem;">Open in new tab ↗</a>` : ""}
+              <button class="close-btn" id="btn-sc-update">${cad.solidcraft_web_available ? "↻ Update SolidCraft Web" : "⬇ Install SolidCraft Web"}</button>
+            </div>
+          </div>`;
+
         const setupBanner = cad.solidcraft_web_available
           ? `<div style="margin-bottom:12px;">
                <iframe src="/solidcraft/index.html" style="width:100%;height:78vh;border:1px solid var(--border);border-radius:12px;background:#0b1120;" allow="cross-origin-isolated"></iframe>
              </div>`
           : `<div class="live-box" style="margin-bottom:12px;">
-               <strong>SolidCraft Web (WASM) not configured yet.</strong><br/>
-               Extract <code>solidcraft-web-&lt;version&gt;.zip</code> into <code>./solidcraft-web</code> (or pass <code>--solidcraft-dir /path/to/solidcraft-web</code> / set <code>SOLIDCRAFT_WEB_DIR</code>) and restart <code>web_ui.py</code> to embed SolidCraft Web directly here.
+               Click <strong>⬇ Install SolidCraft Web</strong> above to automatically download and extract the latest <code>solidcraft-web-&lt;version&gt;.zip</code> release from GitHub into <code>./solidcraft-web</code>.
              </div>`;
 
         contentEl.innerHTML = `
+          ${toolbar}
           ${setupBanner}
           <div class="live-box">
             <strong style="display:block;margin-bottom:6px;">Project CAD Files (${(cad.files || []).length})</strong>
             ${fileRows || `<span class="card-sub">No .sc, .step, .glb, or .stl files found in <code>projects/</code>.</span>`}
           </div>
         `;
+
+        const scBtn = document.getElementById("btn-sc-update");
+        if (scBtn) {
+          scBtn.onclick = async () => {
+            scBtn.disabled = true;
+            scBtn.textContent = "↻ Updating SolidCraft Web...";
+            try {
+              const r = await fetch("/api/solidcraft-update", { method: "POST" });
+              const d = await r.json();
+              if (!r.ok || !d.ok) throw new Error(d.error || "SolidCraft Web update failed");
+              openDetail(
+                d.updated ? "SolidCraft Web Updated" : "SolidCraft Web Up to Date",
+                d.tag || "SolidCraft",
+                `<p>${esc(d.message || "")}</p>${d.version ? `<p class="card-sub">Build: <code>${esc(d.version)}</code></p>` : ""}`
+              );
+              await renderCad3d();
+            } catch (err) {
+              openDetail("SolidCraft Web Update Error", "SolidCraft", `<pre>${esc(err.message || err)}</pre>`);
+              scBtn.disabled = false;
+              scBtn.textContent = cad.solidcraft_web_available ? "↻ Update SolidCraft Web" : "⬇ Install SolidCraft Web";
+            }
+          };
+        }
       } catch (err) {
         contentEl.innerHTML = `<div class="empty">Failed to load CAD files: ${esc(err)}</div>`;
       }
