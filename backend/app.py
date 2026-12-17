@@ -67,10 +67,10 @@ def create_app(
         path = request.url.path
         # Enable SharedArrayBuffer for same-origin SolidCraft WASM embeds while
         # keeping same-origin agy --hub iframe and credentialless assets working.
-        if path in ("/", "/index.html") or path.startswith("/ui/"):
+        if path in ("/", "/index.html") or path.startswith("/ui/") or path.startswith("/api/ui/"):
             response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
             response.headers.setdefault("Cross-Origin-Embedder-Policy", "credentialless")
-        if path.startswith("/api/"):
+        if path.startswith("/api/") and not path.startswith("/api/ui/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
@@ -180,7 +180,7 @@ def create_app(
     def solidcraft_redirect():
         return RedirectResponse(url="/solidcraft/", status_code=302)
 
-    @app.get("/solidcraft/{asset_path:path}")
+    @app.api_route("/solidcraft/{asset_path:path}", methods=["GET", "HEAD"])
     def solidcraft_static(asset_path: str):
         sc_dir = resolve_solidcraft_dir(app.state.solidcraft_explicit)
         if sc_dir is None:
@@ -203,7 +203,8 @@ def create_app(
         }
         return FileResponse(path=target, media_type=ctype or "application/octet-stream", headers=headers)
 
-    @app.get("/ui/{asset_path:path}")
+    @app.api_route("/api/ui/{asset_path:path}", methods=["GET", "HEAD"])
+    @app.api_route("/ui/{asset_path:path}", methods=["GET", "HEAD"])
     def ui_static(asset_path: str):
         if not WEB_DIST_DIR.exists():
             raise HTTPException(status_code=404, detail="Frontend bundle web/dist not built")
@@ -218,8 +219,8 @@ def create_app(
         ctype, _ = mimetypes.guess_type(str(target))
         return FileResponse(path=target, media_type=ctype or "application/octet-stream")
 
-    @app.get("/")
-    @app.get("/index.html")
+    @app.api_route("/", methods=["GET", "HEAD"])
+    @app.api_route("/index.html", methods=["GET", "HEAD"])
     def serve_root():
         index_html = WEB_DIST_DIR / "index.html"
         if index_html.exists():

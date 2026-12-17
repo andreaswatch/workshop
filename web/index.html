@@ -6,6 +6,24 @@
     <meta name="description" content="Modular Workshop Web OS with plugin workspace, SolidCraft 3D CAD, file explorer, and Antigravity AI sidebar." />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e131b' stroke='%2338bdf8' stroke-width='2'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='system-ui,sans-serif' font-size='13' font-weight='700' fill='%2338bdf8'%3EWS%3C/text%3E%3C/svg%3E" />
     <title>Workshop OS</title>
+    <script>
+      window.__showBootError = function (msg) {
+        var el = document.getElementById("boot-error");
+        if (!el) {
+          el = document.createElement("pre");
+          el.id = "boot-error";
+          el.style.cssText = "position:fixed;inset:16px;z-index:99999;background:#121822;color:#fca5a5;border:1px solid #ef4444;border-radius:10px;padding:16px;overflow:auto;font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;";
+          document.body.appendChild(el);
+        }
+        el.textContent += msg + "\n";
+      };
+      window.addEventListener("error", function (e) {
+        window.__showBootError("JS Error: " + (e.message || e.error || "Unknown error"));
+      });
+      window.addEventListener("unhandledrejection", function (e) {
+        window.__showBootError("Promise Error: " + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
+      });
+    </script>
   </head>
   <body>
     <div id="root"></div>

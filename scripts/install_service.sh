@@ -74,14 +74,17 @@ fi
 VENV_DIR="${REPO_ROOT}/.venv"
 if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
   echo "Creating Python virtual environment at ${VENV_DIR}..."
-  "${SYSTEM_PYTHON}" -m venv "${VENV_DIR}"
+  if ! "${SYSTEM_PYTHON}" -m venv "${VENV_DIR}"; then
+    echo "Error: Failed to create virtualenv. On Debian/Ubuntu run: sudo apt-get install -y python3-venv" >&2
+    exit 1
+  fi
 fi
 
 PYTHON_BIN="${VENV_DIR}/bin/python"
 if ! "${PYTHON_BIN}" -c "import fastapi, uvicorn, yaml, mcp" >/dev/null 2>&1; then
   echo "Installing Workshop Web OS backend dependencies into ${VENV_DIR}..."
   "${VENV_DIR}/bin/pip" install --quiet --upgrade pip
-  "${VENV_DIR}/bin/pip" install --quiet -e "${REPO_ROOT}"
+  "${VENV_DIR}/bin/pip" install --quiet -r "${REPO_ROOT}/requirements.txt"
 fi
 
 if [[ ! -f "${TEMPLATE_FILE}" ]]; then

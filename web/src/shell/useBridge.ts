@@ -28,12 +28,16 @@ export type RpcExecutor = (method: string, params: Record<string, any>) => Promi
 
 function getStableClientId(device: string): string {
   const key = "workshop_os_client_id";
-  let existing = sessionStorage.getItem(key);
-  if (!existing) {
-    existing = `${device}-${Math.random().toString(36).slice(2, 10)}`;
-    sessionStorage.setItem(key, existing);
+  try {
+    let existing = sessionStorage.getItem(key);
+    if (!existing) {
+      existing = `${device}-${Math.random().toString(36).slice(2, 10)}`;
+      sessionStorage.setItem(key, existing);
+    }
+    return existing;
+  } catch {
+    return `${device}-${Math.random().toString(36).slice(2, 10)}`;
   }
-  return existing;
 }
 
 export function useBridge(
@@ -67,7 +71,13 @@ export function useBridge(
       setStatus("connecting");
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       const url = `${proto}//${location.host}/api/ws?client_id=${encodeURIComponent(cid)}&device=${encodeURIComponent(device)}`;
-      const ws = new WebSocket(url);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(url);
+      } catch {
+        setStatus("offline");
+        return;
+      }
       wsRef.current = ws;
 
       ws.onopen = () => {
