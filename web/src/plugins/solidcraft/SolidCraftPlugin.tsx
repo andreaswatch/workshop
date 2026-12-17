@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Box, Download, ExternalLink, FolderOpen, RefreshCw, Save } from "lucide-react";
+import { Box, Download, ExternalLink, FolderOpen, Plus, RefreshCw, Save } from "lucide-react";
 import { hostApi } from "../../sdk/hostApi";
 import type { CadFilesPayload, PluginProps } from "../../sdk/types";
 
@@ -16,14 +16,17 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
   const [updating, setUpdating] = useState(false);
   const [apiReady, setApiReady] = useState(false);
   const [activePath, setActivePath] = useState<string>("");
+  const [suggestedSavePath, setSuggestedSavePath] = useState<string>("projects/untitled.sc.json");
   const [selectedDropdown, setSelectedDropdown] = useState<string>("");
   const [saving, setSaving] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const activePathRef = useRef<string>("");
+  const suggestedSavePathRef = useRef<string>("projects/untitled.sc.json");
   const pendingOpenRef = useRef<string | null>(null);
 
   activePathRef.current = activePath;
+  suggestedSavePathRef.current = suggestedSavePath;
 
   const refreshCadInfo = useCallback(async () => {
     try {
@@ -69,28 +72,132 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
     [getApi]
   );
 
-  const openDesignFromServer = useCallback(
-    async (path: string) => {
-      const api = await waitForApi();
-      const file = await hostApi.fs.read(path);
-      if (file.binary || file.content === null) {
-        throw new Error(
-          `'${path}' is a binary CAD file (${file.mime}). SolidCraft Web document.import expects JSON/text .sc or .sc.json designs.`
-        );
+  const dispatchDropIntoSolidCraft = useCallback(
+    (bytes: Uint8Array, fileName: string, mimeType: string) => {
+      const win = iframeRef.current?.contentWindow as any;
+      const doc = iframeRef.current?.contentDocument;
+      const canvas = doc?.getElementById("solidcraft_canvas") || doc?.querySelector("canvas");
+      if (!win || !canvas) {
+        throw new Error("SolidCraft canvas is not ready to receive imported files.");
       }
-      const baseName = path.split("/").pop()?.replace(/\.(sc\.json|sc)$/i, "") || "Design";
-      await api.request("document.import", { text: file.content, name: baseName });
-      setActivePath(path);
-      setSelectedDropdown(path);
-      host.setContextMeta(panelId, {
-        title: `3D · ${baseName}`,
-        filePath: path,
-        summary: `SolidCraft · ${baseName}`,
+
+      // Instantiate File/DataTransfer/DragEvent in the iframe realm so wasm-bindgen
+      // instanceof checks inside SolidCraft Web succeed across browsers.
+      const FileCtor = win.File || File;
+      const DataTransferCtor = win.DataTransfer || DataTransfer;
+      const DragEventCtor = win.DragEvent || DragEvent;
+
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const droppedFile = new FileCtor([copy], fileName, {
+        type: mimeType || "application/octet-stream",
       });
-      host.notify(`Loaded ${path} into SolidCraft`, "success");
-      return { ok: true, path, name: baseName };
+      const dt = new DataTransferCtor();
+      dt.items.add(droppedFile);
+
+      const rect = canvas.getBoundingClientRect();
+      const eventInit = {
+        bubbles: true,
+        cancelable: true,
+        clientX: Math.round(rect.left + rect.width / 2),
+        clientY: Math.round(rect.top + rect.height / 2),
+        dataTransfer: dt,
+      };
+
+      for (const eventType of ["dragenter", "dragover", "drop"]) {
+        const ev = new DragEventCtor(eventType, eventInit);
+        if (!ev.dataTransfer) {
+          Object.defineProperty(ev, "dataTransfer", { value: dt });
+        }
+        canvas.dispatchEvent(ev);
+      }
     },
-    [waitForApi, host, panelId]
+    []
+  );
+
+  const openDesignFromServer = useCallback(
+    async (path: string, mode: "open" | "insert" = "open") => {
+      const api = await waitForApi();
+      const res = await fetch(hostApi.fs.rawUrl(path), { cache: "no-store" });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.detail) detail = String(errJson.detail);
+        } catch {
+          // keep HTTP status
+        }
+        throw new Error(`Failed to fetch '${path}': ${detail}`);
+      }
+
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const fileName = path.split("/").pop() || "design";
+      const lower = fileName.toLowerCase();
+      const isZip = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b; // PK\x03\x04
+      const isDesignExt = lower.endsWith(".sc.json") || lower.endsWith(".sc");
+      const baseName = fileName.replace(/\.(sc\.json|sc|step|stp|igs|iges|stl|glb|gltf|3mf|obj)$/i, "") || "Design";
+
+      // SolidCraft's document.import expects JSON text (.sc.json or JSON-encoded .sc).
+      let jsonDesignText: string | null = null;
+      if (isDesignExt && !isZip) {
+        const decoded = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+        if (decoded.trimStart().startsWith("{")) {
+          jsonDesignText = decoded;
+        }
+      }
+
+      await api.request("ui.home", { open: false }).catch(() => {});
+
+      if (jsonDesignText !== null && mode === "open") {
+        await api.request("document.import", { text: jsonDesignText, name: baseName });
+        setActivePath(path);
+        setSuggestedSavePath(path);
+        setSelectedDropdown(path);
+        host.setContextMeta(panelId, {
+          title: `3D · ${baseName}`,
+          filePath: path,
+          summary: `SolidCraft · ${baseName}`,
+        });
+        host.notify(`Loaded ${path} into SolidCraft`, "success");
+        return { ok: true, path, name: baseName, method: "document.import" };
+      }
+
+      // Non-JSON CAD/mesh files (STEP, STL, GLB, 3MF, OBJ, IGES, binary .sc ZIP containers)
+      // go through SolidCraft Web's native WASM file-drop VFS importer (/upload/<name>).
+      // When opening (not inserting) and the active tab already has geometry, start a fresh tab
+      // so the newly opened model doesn't merge into the previous design.
+      if (mode === "open") {
+        const doc = await api.inspect().catch(() => null);
+        const hasGeometry =
+          (Array.isArray(doc?.features) && doc.features.length > 0) ||
+          (Array.isArray(doc?.bodies) && doc.bodies.length > 0);
+        if (hasGeometry) {
+          await api.request("ui.documents", { action: "new" }).catch(() => {});
+        }
+      }
+
+      await new Promise((r) => setTimeout(r, 60));
+      dispatchDropIntoSolidCraft(bytes, fileName, res.headers.get("content-type") || "application/octet-stream");
+
+      if (mode === "open") {
+        // Never auto-overwrite foreign CAD files or binary .sc containers with JSON document.export.
+        const dirPrefix = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "projects/";
+        setActivePath("");
+        setSuggestedSavePath(`${dirPrefix}${baseName}.sc.json`);
+        setSelectedDropdown(path);
+        host.setContextMeta(panelId, {
+          title: `3D · ${fileName}`,
+          filePath: path,
+          summary: `SolidCraft · ${fileName}`,
+        });
+      }
+      host.notify(
+        `${mode === "insert" ? "Inserting" : "Importing"} ${fileName} into SolidCraft (confirm import options in SolidCraft if prompted).`,
+        "info"
+      );
+      return { ok: true, path, name: baseName, method: "drop", mode };
+    },
+    [waitForApi, dispatchDropIntoSolidCraft, host, panelId]
   );
 
   const saveDesignToServer = useCallback(
@@ -100,7 +207,7 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
       if (!targetPath) {
         const prompted = window.prompt(
           "Save SolidCraft design path (relative to workshop-data):",
-          "projects/untitled.sc.json"
+          suggestedSavePathRef.current || "projects/untitled.sc.json"
         );
         if (!prompted) return { ok: false, cancelled: true };
         targetPath = prompted;
@@ -114,6 +221,7 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
           await api.request("document.saved", { revision: exported.revision }).catch(() => {});
         }
         setActivePath(targetPath);
+        setSuggestedSavePath(targetPath);
         setSelectedDropdown(targetPath);
         const baseName = targetPath.split("/").pop() || targetPath;
         host.setContextMeta(panelId, {
@@ -172,7 +280,12 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
         case "open_file": {
           const path = String(actionParams.path || "");
           if (!path) throw new Error("path is required");
-          return await openDesignFromServer(path);
+          return await openDesignFromServer(path, "open");
+        }
+        case "insert_file": {
+          const path = String(actionParams.path || "");
+          if (!path) throw new Error("path is required");
+          return await openDesignFromServer(path, "insert");
         }
         case "save_file":
           return await saveDesignToServer(actionParams.path ? String(actionParams.path) : undefined);
@@ -261,10 +374,18 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
               <button
                 className="btn"
                 disabled={!selectedDropdown || !cadInfo.solidcraft_web_available}
-                onClick={() => openDesignFromServer(selectedDropdown).catch((err) => host.notify(err.message, "warning"))}
-                title="Load selected design from workshop-data into SolidCraft"
+                onClick={() => openDesignFromServer(selectedDropdown, "open").catch((err) => host.notify(err.message, "warning"))}
+                title="Open selected CAD/design file in SolidCraft (starts a new tab if current design has geometry)"
               >
                 <FolderOpen size={14} /> {!isMobile && "Open"}
+              </button>
+              <button
+                className="btn"
+                disabled={!selectedDropdown || !cadInfo.solidcraft_web_available}
+                onClick={() => openDesignFromServer(selectedDropdown, "insert").catch((err) => host.notify(err.message, "warning"))}
+                title="Insert selected CAD/mesh file into the active SolidCraft design"
+              >
+                <Plus size={14} /> {!isMobile && "Insert"}
               </button>
             </div>
           )}
@@ -307,7 +428,7 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
         <div className="sc-frame-wrap">
           <iframe
             ref={iframeRef}
-            src="/solidcraft/index.html?embed=editor"
+            src="/solidcraft/index.html"
             className="sc-iframe"
             title="SolidCraft 3D Web CAD"
             allow="cross-origin-isolated; clipboard-read; clipboard-write"
@@ -320,7 +441,8 @@ export const SolidCraftPlugin: React.FC<PluginProps> = ({ host, panelId, params,
           <p style={{ maxWidth: 460, margin: 0 }}>
             Click <strong>Install SolidCraft Web</strong> above to download and verify the latest official{" "}
             <code>solidcraft-web-*.zip</code> release from GitHub into <code>./solidcraft-web</code>. Once installed,
-            you can open and save <code>.sc</code> / <code>.sc.json</code> project designs directly from{" "}
+            you can open <code>.sc</code>, <code>.sc.json</code>, <code>.step</code>, <code>.stl</code>,{" "}
+            <code>.glb</code>, <code>.3mf</code>, and <code>.obj</code> files directly from{" "}
             <code>workshop-data</code> and drive CAD commands live from the Antigravity sidebar.
           </p>
           <button className="btn btn-primary" disabled={updating} onClick={handleInstallOrUpdate}>

@@ -65,10 +65,11 @@ BUILTIN_PLUGINS: list[dict[str, Any]] = [
         "singleton": True,
         "coopIsolated": True,
         "order": 30,
-        "fileExtensions": [".sc", ".sc.json", ".step", ".stp", ".stl", ".glb"],
+        "fileExtensions": [".sc", ".sc.json", ".step", ".stp", ".igs", ".iges", ".stl", ".glb", ".gltf", ".3mf", ".obj"],
         "permissions": ["fs:read", "fs:write"],
         "agentActions": [
-            {"name": "open_file", "description": "Load a .sc or .sc.json design from workshop-data into SolidCraft"},
+            {"name": "open_file", "description": "Load a .sc/.sc.json design or open a STEP/STL/GLB/3MF/OBJ CAD file from workshop-data in SolidCraft"},
+            {"name": "insert_file", "description": "Insert a STEP/STL/GLB/3MF/OBJ CAD file from workshop-data into the active SolidCraft design"},
             {"name": "save_file", "description": "Export current SolidCraft document and save to workshop-data"},
             {"name": "execute", "description": "Execute a SolidCraft engine command (command, params)"},
             {"name": "request", "description": "Send a raw SolidCraft browser API request (method, params)"},

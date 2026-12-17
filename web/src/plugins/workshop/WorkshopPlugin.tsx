@@ -334,7 +334,8 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId }) => {
                 const tasks = parseMarkdownTasks(p.tasks_md || "");
                 const doneTasks = tasks.filter((t) => t.checked).length;
                 const cadCount = (p.files || []).filter((f: any) =>
-                  [".sc", ".step", ".stp", ".stl", ".glb"].includes(f.ext) || f.name.endsWith(".sc.json")
+                  [".sc", ".step", ".stp", ".igs", ".iges", ".stl", ".glb", ".gltf", ".3mf", ".obj"].includes(f.ext) ||
+                  f.name.toLowerCase().endsWith(".sc.json")
                 ).length;
                 return (
                   <article
@@ -457,7 +458,7 @@ export const WorkshopPlugin: React.FC<PluginProps> = ({ host, panelId }) => {
                 <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                   {(selectedProject.files || []).map((f: any) => {
                     const isCad =
-                      [".sc", ".step", ".stp", ".stl", ".glb"].includes(f.ext) ||
+                      [".sc", ".step", ".stp", ".igs", ".iges", ".stl", ".glb", ".gltf", ".3mf", ".obj"].includes(f.ext) ||
                       f.name.toLowerCase().endsWith(".sc.json");
                     return (
                       <div key={f.path} className="file-row" onClick={() => host.openFile(f.path)}>

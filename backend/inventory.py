@@ -245,8 +245,8 @@ def build_inventory_payload(data_dir: Path) -> dict:
 
 
 def list_cad_files(data_dir: Path) -> list[dict]:
-    """Discover .sc, .sc.json, .step, .stp, .glb, and .stl files under data/projects/."""
-    exts = {".sc", ".step", ".stp", ".glb", ".stl"}
+    """Discover SolidCraft-compatible CAD and mesh files under data/projects/."""
+    exts = {".sc", ".step", ".stp", ".igs", ".iges", ".stl", ".glb", ".gltf", ".3mf", ".obj"}
     projects_dir = data_dir / "projects"
     if not projects_dir.exists():
         return []

@@ -43,7 +43,7 @@ const BUILTIN_COMPONENTS: Record<string, React.FC<PluginProps>> = {
 const FALLBACK_PLUGINS: PluginManifest[] = [
   { id: "workshop", name: "Workshop", shortName: "Workshop", icon: "wrench", kind: "builtin", singleton: true, order: 10, fileExtensions: [] },
   { id: "files", name: "Files & Editor", shortName: "Files", icon: "folder-tree", kind: "builtin", singleton: false, order: 20, fileExtensions: [".yaml", ".yml", ".md", ".json", ".txt", ".py", ".ts", ".js"] },
-  { id: "solidcraft", name: "SolidCraft 3D", shortName: "3D CAD", icon: "box", kind: "builtin", singleton: true, coopIsolated: true, order: 30, fileExtensions: [".sc", ".sc.json", ".step", ".stp", ".stl", ".glb"] },
+  { id: "solidcraft", name: "SolidCraft 3D", shortName: "3D CAD", icon: "box", kind: "builtin", singleton: true, coopIsolated: true, order: 30, fileExtensions: [".sc", ".sc.json", ".step", ".stp", ".igs", ".iges", ".stl", ".glb", ".gltf", ".3mf", ".obj"] },
 ];
 
 function useIsMobile() {

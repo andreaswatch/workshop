@@ -20,7 +20,7 @@ MAX_WRITE_BYTES = 20 * 1024 * 1024      # 20 MiB
 SKIP_NAMES = {".git", "__pycache__", "node_modules"}
 
 TEXT_EXTENSIONS = {
-    ".yaml", ".yml", ".md", ".txt", ".json", ".sc", ".toml", ".ini", ".cfg",
+    ".yaml", ".yml", ".md", ".txt", ".json", ".toml", ".ini", ".cfg",
     ".py", ".js", ".ts", ".tsx", ".jsx", ".css", ".html", ".xml", ".svg",
     ".sh", ".bash", ".csv", ".tsv", ".gcode", ".nc", ".c", ".h", ".cpp",
     ".hpp", ".rs", ".kicad_pcb", ".kicad_sch", ".kicad_pro", ".log",

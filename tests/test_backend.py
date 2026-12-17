@@ -218,3 +218,38 @@ def test_websocket_bridge_rpc_roundtrip(tmp_path: Path) -> None:
     finally:
         server.should_exit = True
         thread.join(timeout=5)
+
+
+def test_cad_binary_sc_detection_and_listing(tmp_path: Path) -> None:
+    data_dir = _copy_example_data(tmp_path)
+    proj_dir = data_dir / "projects" / "P-999-cad-test"
+    proj_dir.mkdir(parents=True)
+
+    # Binary ZIP-style .sc container must be reported as binary, not garbled UTF-8 text
+    (proj_dir / "container.sc").write_bytes(b"PK\x03\x04\x14\x00\x00\x00\x08\x00demo")
+    # Plain JSON .sc.json design must be reported as text
+    (proj_dir / "design.sc.json").write_text('{"format":"solidcraft/84","name":"Demo"}\n', encoding="utf-8")
+    # Foreign CAD/mesh formats must appear in /api/cad-files
+    (proj_dir / "part.step").write_text("ISO-10303-21;\nEND-ISO-10303-21;\n", encoding="utf-8")
+    (proj_dir / "mesh.stl").write_bytes(b"\x00" * 84)
+    (proj_dir / "scene.glb").write_bytes(b"glTF\x02\x00\x00\x00\x00\x00\x00\x00")
+    (proj_dir / "plate.3mf").write_bytes(b"PK\x03\x04\x00\x00")
+
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    r_zip_sc = client.get("/api/fs/read", params={"path": "projects/P-999-cad-test/container.sc"})
+    assert r_zip_sc.status_code == 200
+    assert r_zip_sc.json()["binary"] is True
+    assert r_zip_sc.json()["content"] is None
+
+    r_json_sc = client.get("/api/fs/read", params={"path": "projects/P-999-cad-test/design.sc.json"})
+    assert r_json_sc.status_code == 200
+    assert r_json_sc.json()["binary"] is False
+    assert '"solidcraft/84"' in r_json_sc.json()["content"]
+
+    r_cad = client.get("/api/cad-files")
+    assert r_cad.status_code == 200
+    names = {f["name"] for f in r_cad.json()["files"]}
+    assert {"container.sc", "design.sc.json", "part.step", "mesh.stl", "scene.glb", "plate.3mf"}.issubset(names)
+

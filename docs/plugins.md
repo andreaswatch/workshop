@@ -74,9 +74,9 @@ Register `scripts/workshop_mcp.py` in `~/.gemini/config/mcp_config.json` on the 
 - `ui_open_plugin(plugin_id, params?, position?)` — Open or split any plugin (`right`, `left`, `bottom`).
 - `ui_open_file(path, plugin_id?)` — Open any file from `workshop-data/` in its matching plugin.
 - `ui_call_plugin(plugin_id, action, params?)` — Drive any plugin (`workshop`, `files`, `solidcraft`, or drop-in plugins).
-- `solidcraft_call(action, params?)` — Live SolidCraft 3D CAD automation (`open_file`, `save_file`, `execute`, `batch`, `inspect`, `commands`, `screenshot`).
+- `solidcraft_call(action, params?)` — Live SolidCraft 3D CAD automation (`open_file`, `insert_file`, `save_file`, `execute`, `batch`, `inspect`, `commands`, `screenshot`).
 - `ui_notify(message, level?)` — Show a toast notification in the browser.
 
-## 3. SolidCraft Web Server Storage (`?embed=editor`)
+## 3. SolidCraft Web Server Storage & CAD Import
 
-The built-in `solidcraft` plugin embeds `/solidcraft/index.html?embed=editor` same-origin with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` on the shell. It bridges `window.solidcraft` (`document.import`, `document.export`, `document.saved`, `execute`, `inspect`, `ui.screenshot`) directly to `/api/fs/*` so `.sc` and `.sc.json` designs load and save straight into `workshop-data/projects/`.
+The built-in `solidcraft` plugin embeds `/solidcraft/index.html` same-origin so both `window.solidcraft` (`document.import`, `document.export`, `document.saved`, `execute`, `inspect`, `ui.documents`, `ui.screenshot`) and SolidCraft Web's WASM file-drop VFS pipeline are available. JSON designs (`.sc.json` / JSON `.sc`) load and save directly via `document.import` / `document.export` against `/api/fs/*`, while `.step`, `.stp`, `.igs`, `.iges`, `.stl`, `.glb`, `.gltf`, `.3mf`, `.obj`, and binary `.sc` containers are streamed from `/api/fs/read?raw=true` into SolidCraft Web's native WASM importer.

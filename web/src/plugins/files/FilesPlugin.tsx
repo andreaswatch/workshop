@@ -43,14 +43,19 @@ function languageForPath(path: string) {
 
 function isCadPath(path: string): boolean {
   const lower = path.toLowerCase();
-  return (
-    lower.endsWith(".sc") ||
-    lower.endsWith(".sc.json") ||
-    lower.endsWith(".step") ||
-    lower.endsWith(".stp") ||
-    lower.endsWith(".stl") ||
-    lower.endsWith(".glb")
-  );
+  return [
+    ".sc",
+    ".sc.json",
+    ".step",
+    ".stp",
+    ".igs",
+    ".iges",
+    ".stl",
+    ".glb",
+    ".gltf",
+    ".3mf",
+    ".obj",
+  ].some((ext) => lower.endsWith(ext));
 }
 
 function isImagePath(path: string): boolean {
