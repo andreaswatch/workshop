@@ -14,6 +14,7 @@ import type { SidebarId, SidebarSide } from "./sidebarLayout";
 import { getTheme } from "./theme";
 import type { BridgeStatus } from "./useBridge";
 import { VoiceBar } from "./VoiceBar";
+import { attachPluginLinkInterceptor, frameDocument } from "./pluginLinks";
 
 export type AgentSidebarId = "ai" | "opencode";
 
@@ -34,6 +35,7 @@ interface AgentSidebarProps {
   onMoveToOpposite?: () => void;
   onStartDrag?: (id: SidebarId, e: React.PointerEvent) => void;
   onOpenContextMenu?: (id: SidebarId, e: React.MouseEvent) => void;
+  onOpenPlugin?: (pluginId: string, params?: Record<string, any>) => void;
 }
 
 const SIDE_BAR_TEXT: Record<AgentSidebarId, { title: string; shortTitle: string; frameTitle: string; reload: string; openTab: string; drag: string; aria: string }> = {
@@ -78,6 +80,7 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
   onMoveToOpposite,
   onStartDrag,
   onOpenContextMenu,
+  onOpenPlugin,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const text = SIDE_BAR_TEXT[agentId];
@@ -206,6 +209,9 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
           className="ws-ai-iframe"
           title={text.frameTitle}
           allow="clipboard-read; clipboard-write; microphone"
+          onLoad={() => {
+            if (onOpenPlugin) attachPluginLinkInterceptor(frameDocument(iframeRef.current), onOpenPlugin);
+          }}
         />
       </div>
       {agentId === "opencode" && <VoiceBar iframeRef={iframeRef} />}

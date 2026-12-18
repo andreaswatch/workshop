@@ -215,6 +215,17 @@ function resolveDesiredPanelId(
   }
 
   // Non-singleton custom / iframe plugin
+  if (typeof params.path === "string" && params.path) {
+    const viewPath: string = params.path;
+    return {
+      panelId: `panel-${plugin.id}:${viewPath}`,
+      title:
+        typeof params.title === "string" && params.title
+          ? params.title
+          : `${plugin.shortName || plugin.name} · ${viewPath.split("/").filter(Boolean).pop() || viewPath}`,
+      normalizedParams: params,
+    };
+  }
   if (filePath) {
     return {
       panelId: `panel-${plugin.id}:${filePath}`,
@@ -1428,6 +1439,7 @@ export const WorkspaceShell: React.FC = () => {
           onMoveToOpposite={() => handleMoveSidebarToSide("ai", getOppositeSide(aiSide))}
           onStartDrag={handleStartSidebarDrag}
           onOpenContextMenu={handleOpenSidebarContextMenu}
+          onOpenPlugin={openPlugin}
         />
         <AgentSidebar
           agentId="opencode"
@@ -1446,6 +1458,7 @@ export const WorkspaceShell: React.FC = () => {
           onMoveToOpposite={() => handleMoveSidebarToSide("opencode", getOppositeSide(opencodeSide))}
           onStartDrag={handleStartSidebarDrag}
           onOpenContextMenu={handleOpenSidebarContextMenu}
+          onOpenPlugin={openPlugin}
         />
 
         {!isMobile && renderSidebarRail("right")}

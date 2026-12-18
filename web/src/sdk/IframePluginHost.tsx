@@ -16,13 +16,14 @@ export const IframePluginHost: React.FC<PluginProps> = ({ host, panelId, plugin,
   const pendingCalls = useRef<Map<string, { resolve: (v: any) => void; reject: (e: Error) => void }>>(new Map());
 
   const src = React.useMemo(() => {
+    if (typeof params?.path === "string" && params.path) return params.path;
     const base = plugin.entry || `/plugins/${plugin.id}/index.html`;
     if (params?.filePath) {
       const sep = base.includes("?") ? "&" : "?";
       return `${base}${sep}file=${encodeURIComponent(params.filePath)}`;
     }
     return base;
-  }, [plugin.entry, plugin.id, params?.filePath]);
+  }, [plugin.entry, plugin.id, params?.filePath, params?.path]);
 
   useEffect(() => {
     const onMessage = async (event: MessageEvent) => {
