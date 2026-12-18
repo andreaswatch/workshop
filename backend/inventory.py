@@ -226,6 +226,7 @@ def build_inventory_payload(data_dir: Path) -> dict:
                 "name": entry.get("name") or item.get("name"),
                 "category": entry.get("category") or item.get("category", "Furniture"),
                 "status": entry.get("status") or item.get("status", "in_place"),
+                "state": entry.get("state") or item.get("state", "as_is"),
                 "room_ref": entry.get("room_ref") or item.get("room_ref"),
                 "spec_file": spec_rel,
                 "line_start": detail_wrap.get("line_start"),
@@ -248,6 +249,7 @@ def build_inventory_payload(data_dir: Path) -> dict:
                 "name": entry.get("name"),
                 "category": entry.get("category", "Room"),
                 "status": entry.get("status", "active"),
+                "state": entry.get("state", "as_is"),
                 "spec_file": spec_rel,
                 "details": spec_data,
             }
