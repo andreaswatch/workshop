@@ -8,8 +8,9 @@ import {
 } from "dockview";
 import "dockview/dist/styles/dockview.css";
 import {
-  ArrowLeftRight,
+  AlertTriangle,
   Bot,
+  House,
   Layers,
   PanelLeft,
   Puzzle,
@@ -57,8 +58,6 @@ import {
   type SidebarId,
   type SidebarLayoutState,
   type SidebarSide,
-  swapSidebarSides,
-  swapSidebarWithOpposite,
   toggleSidebarInLayout,
 } from "./sidebarLayout";
 import { applyTheme, getTheme, type Theme } from "./theme";
@@ -121,6 +120,7 @@ const FALLBACK_PLUGINS: PluginManifest[] = [
 
 const INITIAL_PROJECTS_SELECTION: ExplorerSelection = { kind: "section", section: "projects" };
 const INITIAL_PROJECTS_PANEL_ID = panelIdForSelection(INITIAL_PROJECTS_SELECTION);
+const HOME_PANEL_ID = "panel-home";
 
 function normalizePluginId(pluginId: string): string {
   // Backward-compatible alias after merging Files & Editor into Workshop
@@ -260,6 +260,7 @@ export const WorkspaceShell: React.FC = () => {
   }, [theme]);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [plugins, setPlugins] = useState<PluginManifest[]>(FALLBACK_PLUGINS);
+  const [pluginsError, setPluginsError] = useState<string | null>(null);
 
   // Symmetric Left & Right Sidebar Dock layout state (Desktop)
   const [sidebarLayout, setSidebarLayout] = useState<SidebarLayoutState>(() => loadSidebarLayout());
@@ -275,13 +276,19 @@ export const WorkspaceShell: React.FC = () => {
 
   const [openPanels, setOpenPanels] = useState<OpenPanelRecord[]>([
     {
+      panelId: HOME_PANEL_ID,
+      pluginId: "home",
+      title: "Home",
+      params: {},
+    },
+    {
       panelId: INITIAL_PROJECTS_PANEL_ID,
       pluginId: "workshop",
       title: "Projects",
       params: { selection: INITIAL_PROJECTS_SELECTION },
     },
   ]);
-  const [activePanelId, setActivePanelId] = useState<string>(INITIAL_PROJECTS_PANEL_ID);
+  const [activePanelId, setActivePanelId] = useState<string>(HOME_PANEL_ID);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [systemModal, setSystemModal] = useState<{ title: string; body: React.ReactNode } | null>(null);
   const [updatingRepos, setUpdatingRepos] = useState(false);
@@ -338,9 +345,17 @@ export const WorkspaceShell: React.FC = () => {
     hostApi
       .fetchPlugins()
       .then((list) => {
-        if (list.length) setPlugins(list);
+        if (!list.length) {
+          throw new Error("The plugin registry returned an empty list.");
+        }
+        setPlugins(list);
+        setPluginsError(null);
       })
-      .catch(() => {});
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[Workshop] Failed to load plugins from /api/plugins: ${message}`);
+        setPluginsError(message);
+      });
   }, []);
 
   const flashSuppressSidebarTransition = useCallback(() => {
@@ -360,7 +375,7 @@ export const WorkspaceShell: React.FC = () => {
     [flashSuppressSidebarTransition]
   );
 
-  // Keep Dockview sized accurately whenever sidebars open, close, swap, switch tabs, or resize
+  // Keep Dockview sized accurately whenever sidebars open, close, move, switch tabs, or resize
   useEffect(() => {
     if (isMobile) return;
     const el = dockHostRef.current;
@@ -452,6 +467,49 @@ export const WorkspaceShell: React.FC = () => {
     });
   }, []);
 
+  const createPanelTab = useCallback((rec: OpenPanelRecord, position?: string) => {
+    setOpenPanels((prev) => [...prev, rec]);
+    setActivePanelId(rec.panelId);
+
+    const api = dockApiRef.current;
+    if (api) {
+      const refPanel = api.activePanel;
+      const pos =
+        position && refPanel && ["right", "left", "bottom", "top"].includes(position)
+          ? {
+              referencePanel: refPanel,
+              direction: (position === "bottom"
+                ? "below"
+                : position === "top"
+                  ? "above"
+                  : position) as "right" | "left" | "below" | "above",
+            }
+          : undefined;
+      api.addPanel({
+        id: rec.panelId,
+        component: "pluginHost",
+        title: rec.title,
+        renderer: "always",
+        params: { pluginId: rec.pluginId, params: rec.params },
+        ...(pos ? { position: pos } : {}),
+      });
+    }
+  }, []);
+
+  const openHome = useCallback(
+    (position?: string) => {
+      const existing = openPanelsRef.current.find((p) => p.panelId === HOME_PANEL_ID);
+      if (existing) {
+        setActivePanelId(HOME_PANEL_ID);
+        dockApiRef.current?.getPanel(HOME_PANEL_ID)?.api.setActive();
+        if (isMobile) setMobileShowExplorer(false);
+        return;
+      }
+      createPanelTab({ panelId: HOME_PANEL_ID, pluginId: "home", title: "Home", params: {} }, position);
+    },
+    [createPanelTab, isMobile]
+  );
+
   const openPlugin = useCallback(
     (pluginId: string, params: Record<string, any> = {}, position?: string) => {
       const normalizedId = normalizePluginId(pluginId);
@@ -493,41 +551,18 @@ export const WorkspaceShell: React.FC = () => {
         return;
       }
 
-      const newRec: OpenPanelRecord = {
-        panelId: desiredPanelId,
-        pluginId: plugin.id,
-        title,
-        filePath,
-        params: normalizedParams,
-      };
-      setOpenPanels((prev) => [...prev, newRec]);
-      setActivePanelId(desiredPanelId);
-
-      const api = dockApiRef.current;
-      if (api) {
-        const refPanel = api.activePanel;
-        const pos =
-          position && refPanel && ["right", "left", "bottom", "top"].includes(position)
-            ? {
-                referencePanel: refPanel,
-                direction: (position === "bottom"
-                  ? "below"
-                  : position === "top"
-                    ? "above"
-                    : position) as "right" | "left" | "below" | "above",
-              }
-            : undefined;
-        api.addPanel({
-          id: desiredPanelId,
-          component: "pluginHost",
+      createPanelTab(
+        {
+          panelId: desiredPanelId,
+          pluginId: plugin.id,
           title,
-          renderer: "always",
-          params: { pluginId: plugin.id, params: normalizedParams },
-          ...(pos ? { position: pos } : {}),
-        });
-      }
+          filePath,
+          params: normalizedParams,
+        },
+        position
+      );
     },
-    [notify]
+    [notify, createPanelTab]
   );
 
   const openFile = useCallback(
@@ -579,17 +614,6 @@ export const WorkspaceShell: React.FC = () => {
     setSidebarLayout((cur) => collapseSideInLayout(cur, side));
   }, []);
 
-  const handleSwapSides = useCallback(() => {
-    updateSidebarLayoutInstant((cur) => swapSidebarSides(cur));
-  }, [updateSidebarLayoutInstant]);
-
-  const handleSwapSidebarWithOpposite = useCallback(
-    (id: SidebarId) => {
-      updateSidebarLayoutInstant((cur) => swapSidebarWithOpposite(cur, id));
-    },
-    [updateSidebarLayoutInstant]
-  );
-
   const handleMoveSidebarToSide = useCallback(
     (id: SidebarId, targetSide: SidebarSide) => {
       updateSidebarLayoutInstant((cur) => moveSidebarToSide(cur, id, targetSide));
@@ -608,7 +632,7 @@ export const WorkspaceShell: React.FC = () => {
     setSidebarContextMenu({ sidebarId: id, x: e.clientX, y: e.clientY });
   }, []);
 
-  // Pointer-based drag-and-drop for freely swapping or docking any sidebar left <-> right
+  // Pointer-based drag-and-drop for moving or docking any sidebar left <-> right
   const handleStartSidebarDrag = useCallback(
     (sidebarId: SidebarId, e: React.PointerEvent) => {
       if (isMobile || e.button !== 0) return;
@@ -677,9 +701,7 @@ export const WorkspaceShell: React.FC = () => {
         }, 0);
         setSidebarDrag(null);
 
-        if (latestDrop === "swap") {
-          handleSwapSidebarWithOpposite(sidebarId);
-        } else if (latestDrop === "dock-left") {
+        if (latestDrop === "dock-left") {
           handleMoveSidebarToSide(sidebarId, "left");
         } else if (latestDrop === "dock-right") {
           handleMoveSidebarToSide(sidebarId, "right");
@@ -696,7 +718,7 @@ export const WorkspaceShell: React.FC = () => {
       window.addEventListener("pointercancel", onCancel);
       window.addEventListener("keydown", onKeyDown);
     },
-    [isMobile, handleSwapSidebarWithOpposite, handleMoveSidebarToSide]
+    [isMobile, handleMoveSidebarToSide]
   );
 
   const hostBridge = useMemo<HostBridge>(
@@ -766,6 +788,10 @@ export const WorkspaceShell: React.FC = () => {
         case "ui.open_plugin": {
           const pid = String(params.plugin_id || "");
           if (!pid) throw new Error("plugin_id is required");
+          if (normalizePluginId(pid) === "home") {
+            openHome(params.position);
+            return { ok: true, plugin_id: "home" };
+          }
           openPlugin(pid, params.params || {}, params.position);
           return { ok: true, plugin_id: pid };
         }
@@ -789,20 +815,12 @@ export const WorkspaceShell: React.FC = () => {
           closePanel(panelId);
           return { ok: true, panel_id: panelId };
         }
-        case "ui.swap_sidebars": {
-          handleSwapSides();
-          return { ok: true };
-        }
         case "ui.move_sidebar": {
           const sid = String(params.sidebar_id || "") as SidebarId;
           const side = String(params.side || "") as SidebarSide;
           if (!SIDEBAR_BY_ID[sid]) throw new Error(`Unknown sidebar '${sid}'`);
           if (side !== "left" && side !== "right") throw new Error("side must be 'left' or 'right'");
-          if (params.swap) {
-            handleSwapSidebarWithOpposite(sid);
-          } else {
-            handleMoveSidebarToSide(sid, side);
-          }
+          handleMoveSidebarToSide(sid, side);
           return { ok: true, sidebar_id: sid, side };
         }
         case "ui.notify": {
@@ -834,12 +852,11 @@ export const WorkspaceShell: React.FC = () => {
     [
       bridgeState,
       openPlugin,
+      openHome,
       openFile,
       closePanel,
       notify,
       isMobile,
-      handleSwapSides,
-      handleSwapSidebarWithOpposite,
       handleMoveSidebarToSide,
     ]
   );
@@ -900,30 +917,8 @@ export const WorkspaceShell: React.FC = () => {
     };
   }, [draggingSideResizer]);
 
-  // Dockview panel renderer
-  const renderPluginById = useCallback(
-    (pluginId: string, panelId: string, params: Record<string, any>) => {
-      const plugin = pluginsRef.current.find((p) => p.id === pluginId) || FALLBACK_PLUGINS[0];
-      const Builtin = BUILTIN_COMPONENTS[plugin.id];
-      if (Builtin) {
-        return <Builtin host={hostBridge} panelId={panelId} plugin={plugin} params={params} isMobile={isMobile} />;
-      }
-      return <IframePluginHost host={hostBridge} panelId={panelId} plugin={plugin} params={params} isMobile={isMobile} />;
-    },
-    [hostBridge, isMobile]
-  );
-
-  const dockComponents = useMemo(
-    () => ({
-      pluginHost: (props: IDockviewPanelProps<{ pluginId: string; params: Record<string, any> }>) => {
-        const { pluginId, params } = props.params;
-        return renderPluginById(pluginId, props.api.id, params || {});
-      },
-    }),
-    [renderPluginById]
-  );
-
-  const WatermarkPanel: React.FC<IWatermarkPanelProps> = useCallback(() => {
+  // Shared start-page content (Home tab and dock watermark): installed plugins & agent MCP control
+  const renderHomeContent = useCallback(() => {
     const antigravityMcpSnippet = JSON.stringify(
       {
         mcpServers: {
@@ -952,75 +947,103 @@ export const WorkspaceShell: React.FC = () => {
       2
     );
     return (
-      <div className="ws-watermark">
-        <div className="ws-watermark-inner">
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <Puzzle size={22} color="var(--accent)" />
-            <h3 style={{ margin: 0 }}>Installed Plugins &amp; Agent MCP Control</h3>
-          </div>
+      <div className="ws-watermark-inner">
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <Puzzle size={22} color="var(--accent)" />
+          <h3 style={{ margin: 0 }}>Installed Plugins &amp; Agent MCP Control</h3>
+        </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {plugins.map((p) => (
-              <div
-                key={p.id}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 10,
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  background: "var(--bg-elevated)",
-                  border: "1px solid var(--border-subtle)",
-                }}
-              >
-                <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <PluginIcon icon={p.icon} size={15} />
-                    <strong>{p.name}</strong>
-                    <span className="badge badge-id">{p.id}</span>
-                    <span className="badge">{p.kind}</span>
-                  </div>
-                  <div className="ws-card-sub" style={{ marginTop: 4 }}>
-                    {p.description || "Custom workshop plugin"}
-                  </div>
-                  {p.fileExtensions && p.fileExtensions.length > 0 && (
-                    <div className="ws-card-tags" style={{ marginTop: 6 }}>
-                      {p.fileExtensions.map((ext) => (
-                        <span key={ext} className="badge mono">
-                          {ext}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {plugins.map((p) => (
+            <div
+              key={p.id}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 10,
+                padding: "10px 12px",
+                borderRadius: 10,
+                background: "var(--bg-elevated)",
+                border: "1px solid var(--border-subtle)",
+              }}
+            >
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <PluginIcon icon={p.icon} size={15} />
+                  <strong>{p.name}</strong>
+                  <span className="badge badge-id">{p.id}</span>
+                  <span className="badge">{p.kind}</span>
                 </div>
-                <button className="btn" onClick={() => openPlugin(p.id)}>
-                  Open
-                </button>
+                <div className="ws-card-sub" style={{ marginTop: 4 }}>
+                  {p.description || "Custom workshop plugin"}
+                </div>
+                {p.fileExtensions && p.fileExtensions.length > 0 && (
+                  <div className="ws-card-tags" style={{ marginTop: 6 }}>
+                    {p.fileExtensions.map((ext) => (
+                      <span key={ext} className="badge mono">
+                        {ext}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
-            ))}
-          </div>
+              <button className="btn" onClick={() => openPlugin(p.id)}>
+                Open
+              </button>
+            </div>
+          ))}
+        </div>
 
-          <div>
-            <strong style={{ display: "block", marginBottom: 6 }}>Antigravity Sidebar Control (MCP Config)</strong>
-            <p className="ws-card-sub" style={{ marginTop: 0 }}>
-              Add this entry to <code>~/.gemini/config/mcp_config.json</code> on your host so <code>agy --hub</code> can
-              inspect and control every open plugin &amp; SolidCraft live:
-            </p>
-            <pre className="ws-pre">{antigravityMcpSnippet}</pre>
-          </div>
+        <div>
+          <strong style={{ display: "block", marginBottom: 6 }}>Antigravity Sidebar Control (MCP Config)</strong>
+          <p className="ws-card-sub" style={{ marginTop: 0 }}>
+            Add this entry to <code>~/.gemini/config/mcp_config.json</code> on your host so <code>agy --hub</code> can
+            inspect and control every open plugin &amp; SolidCraft live:
+          </p>
+          <pre className="ws-pre">{antigravityMcpSnippet}</pre>
+        </div>
 
-          <div>
-            <strong style={{ display: "block", marginBottom: 6 }}>OpenCode Sidebar Control (MCP Config)</strong>
-            <p className="ws-card-sub" style={{ marginTop: 0 }}>
-              Add this entry to <code>~/.config/opencode/opencode.jsonc</code> so OpenCode gets the same live UI tools:
-            </p>
-            <pre className="ws-pre">{opencodeMcpSnippet}</pre>
-          </div>
+        <div>
+          <strong style={{ display: "block", marginBottom: 6 }}>OpenCode Sidebar Control (MCP Config)</strong>
+          <p className="ws-card-sub" style={{ marginTop: 0 }}>
+            Add this entry to <code>~/.config/opencode/opencode.jsonc</code> so OpenCode gets the same live UI tools:
+          </p>
+          <pre className="ws-pre">{opencodeMcpSnippet}</pre>
         </div>
       </div>
     );
   }, [plugins, openPlugin]);
+
+  const HomePanel = useCallback(() => <div className="ws-watermark">{renderHomeContent()}</div>, [renderHomeContent]);
+
+  // Dockview panel renderer
+  const renderPluginById = useCallback(
+    (pluginId: string, panelId: string, params: Record<string, any>) => {
+      if (pluginId === "home") {
+        return <HomePanel />;
+      }
+      const plugin = pluginsRef.current.find((p) => p.id === pluginId) || FALLBACK_PLUGINS[0];
+      const Builtin = BUILTIN_COMPONENTS[plugin.id];
+      if (Builtin) {
+        return <Builtin host={hostBridge} panelId={panelId} plugin={plugin} params={params} isMobile={isMobile} />;
+      }
+      return <IframePluginHost host={hostBridge} panelId={panelId} plugin={plugin} params={params} isMobile={isMobile} />;
+    },
+    [hostBridge, isMobile, HomePanel]
+  );
+
+  const dockComponents = useMemo(
+    () => ({
+      pluginHost: (props: IDockviewPanelProps<{ pluginId: string; params: Record<string, any> }>) => {
+        const { pluginId, params } = props.params;
+        return renderPluginById(pluginId, props.api.id, params || {});
+      },
+    }),
+    [renderPluginById]
+  );
+
+  const WatermarkPanel: React.FC<IWatermarkPanelProps> = HomePanel;
 
   const handleDockReady = useCallback((event: DockviewReadyEvent) => {
     const api = event.api;
@@ -1101,10 +1124,6 @@ export const WorkspaceShell: React.FC = () => {
 
   const isDraggingAnyResizer = draggingSideResizer !== null;
 
-  const explorerHasOpposite = getSidebarsOnSide(sidebarLayout, getOppositeSide(explorerSide)).length > 0;
-  const aiHasOpposite = getSidebarsOnSide(sidebarLayout, getOppositeSide(aiSide)).length > 0;
-  const opencodeHasOpposite = getSidebarsOnSide(sidebarLayout, getOppositeSide(opencodeSide)).length > 0;
-
   const renderSideResizer = (side: SidebarSide) => {
     const open = side === "left" ? leftDockVisible : rightDockVisible;
     if (!open) return null;
@@ -1133,6 +1152,18 @@ export const WorkspaceShell: React.FC = () => {
           <div className="ws-rail-brand" title="Workshop Web OS v2">
             WS
           </div>
+        )}
+
+        {/* Home tab shortcut */}
+        {isLeft && (
+          <button
+            id="rail-home"
+            className={`ws-rail-btn ${activePanel?.panelId === HOME_PANEL_ID ? "active" : ""}`}
+            title="Open Home"
+            onClick={() => openHome()}
+          >
+            <House size={19} />
+          </button>
         )}
 
         {/* Toggles for the sidebars docked on this side only */}
@@ -1168,14 +1199,6 @@ export const WorkspaceShell: React.FC = () => {
               {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
             </button>
             <button
-              id="rail-swap-sidebars"
-              className="ws-rail-btn"
-              title="Swap left and right sidebars"
-              onClick={handleSwapSides}
-            >
-              <ArrowLeftRight size={17} />
-            </button>
-            <button
               id="rail-update"
               className="ws-rail-btn"
               title="Git Pull Workshop & Data Repos"
@@ -1205,6 +1228,43 @@ export const WorkspaceShell: React.FC = () => {
     }
   }, [isMobile]);
 
+  if (pluginsError) {
+    return (
+      <div className="ws-fatal">
+        <div className="ws-fatal-card">
+          <div className="ws-fatal-title">
+            <AlertTriangle size={20} color="var(--red)" />
+            <h2>Plugin registry failed to load</h2>
+          </div>
+          <p className="ws-card-sub">
+            The Web UI could not fetch the plugin list from <code>/api/plugins</code>. Falling back to a reduced
+            hard-coded list would silently hide installed plugins, so startup is aborted instead.
+          </p>
+          <pre className="ws-pre">{pluginsError}</pre>
+          <strong>How to proceed</strong>
+          <ol className="ws-fatal-steps">
+            <li>
+              Check that the backend is running: <code>systemctl --user status workshop-web.service</code>
+            </li>
+            <li>
+              Check the server logs: <code>journalctl --user -u workshop-web.service -n 100</code>
+            </li>
+            <li>
+              Open <code>/api/plugins</code> directly to inspect the raw response.
+            </li>
+            <li>
+              Validate the <code>manifest.json</code> files in <code>plugins/</code> and <code>data/plugins/</code> -
+              invalid manifests are skipped silently by the backend.
+            </li>
+          </ol>
+          <button className="btn" onClick={() => window.location.reload()}>
+            <RefreshCw size={14} /> Reload
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <WorkshopProvider
       host={hostBridge}
@@ -1226,10 +1286,8 @@ export const WorkspaceShell: React.FC = () => {
             open={explorerVisibleDesktop}
             width={sidebarLayout.widths.explorer}
             side={explorerSide}
-            hasOppositeSidebar={explorerHasOpposite}
             draggingResizer={draggingSideResizer === explorerSide || suppressSidebarTransition}
             onCollapse={() => handleCollapseSide(explorerSide)}
-            onSwapWithOpposite={() => handleSwapSidebarWithOpposite("explorer")}
             onMoveToOpposite={() => handleMoveSidebarToSide("explorer", getOppositeSide(explorerSide))}
             onStartDrag={handleStartSidebarDrag}
             onOpenContextMenu={handleOpenSidebarContextMenu}
@@ -1252,7 +1310,10 @@ export const WorkspaceShell: React.FC = () => {
                       <PanelLeft size={16} />
                     </button>
                   )}
-                  <PluginIcon icon={mobileShowExplorer ? "wrench" : activePlugin?.icon} size={17} />
+                  <PluginIcon
+                    icon={mobileShowExplorer ? "wrench" : activePanel?.pluginId === "home" ? "home" : activePlugin?.icon}
+                    size={17}
+                  />
                   <span>{mobileShowExplorer ? "Workshop" : activePanel?.title || "Workshop OS"}</span>
                 </div>
                 <div className="plugin-toolbar-group">
@@ -1396,12 +1457,10 @@ export const WorkspaceShell: React.FC = () => {
           open={isMobile ? mobileAiOpen : aiVisibleDesktop}
           width={sidebarLayout.widths.ai}
           side={aiSide}
-          hasOppositeSidebar={aiHasOpposite}
           draggingResizer={draggingSideResizer === aiSide || suppressSidebarTransition}
           bridgeStatus={bridgeStatus}
           activeContextLabel={activeContextLabel}
           onClose={() => (isMobile ? setMobileAiOpen(false) : handleCollapseSide(aiSide))}
-          onSwapWithOpposite={() => handleSwapSidebarWithOpposite("ai")}
           onMoveToOpposite={() => handleMoveSidebarToSide("ai", getOppositeSide(aiSide))}
           onStartDrag={handleStartSidebarDrag}
           onOpenContextMenu={handleOpenSidebarContextMenu}
@@ -1415,12 +1474,10 @@ export const WorkspaceShell: React.FC = () => {
           open={isMobile ? mobileOpencodeOpen : opencodeVisibleDesktop}
           width={sidebarLayout.widths.opencode}
           side={opencodeSide}
-          hasOppositeSidebar={opencodeHasOpposite}
           draggingResizer={draggingSideResizer === opencodeSide || suppressSidebarTransition}
           bridgeStatus={bridgeStatus}
           activeContextLabel={activeContextLabel}
           onClose={() => (isMobile ? setMobileOpencodeOpen(false) : handleCollapseSide(opencodeSide))}
-          onSwapWithOpposite={() => handleSwapSidebarWithOpposite("opencode")}
           onMoveToOpposite={() => handleMoveSidebarToSide("opencode", getOppositeSide(opencodeSide))}
           onStartDrag={handleStartSidebarDrag}
           onOpenContextMenu={handleOpenSidebarContextMenu}
@@ -1429,13 +1486,12 @@ export const WorkspaceShell: React.FC = () => {
 
         {!isMobile && renderSidebarRail("right")}
 
-        {!isMobile && sidebarDrag && <SidebarDragOverlay drag={sidebarDrag} layout={sidebarLayout} />}
+        {!isMobile && sidebarDrag && <SidebarDragOverlay drag={sidebarDrag} />}
         {!isMobile && sidebarContextMenu && (
           <SidebarContextMenu
             menu={sidebarContextMenu}
             layout={sidebarLayout}
             onClose={() => setSidebarContextMenu(null)}
-            onSwapWithOpposite={handleSwapSidebarWithOpposite}
             onMoveToSide={handleMoveSidebarToSide}
             onToggleSidebar={handleToggleSidebar}
             onResetLayout={handleResetSidebarLayout}

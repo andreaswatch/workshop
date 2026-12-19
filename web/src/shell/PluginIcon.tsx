@@ -4,6 +4,7 @@ import {
   Cpu,
   FileCode2,
   FolderTree,
+  House,
   LayoutGrid,
   Printer,
   Puzzle,
@@ -13,6 +14,8 @@ import {
 
 export const PluginIcon: React.FC<{ icon?: string; size?: number }> = ({ icon, size = 18 }) => {
   switch (icon) {
+    case "home":
+      return <House size={size} />;
     case "wrench":
       return <Wrench size={size} />;
     case "folder-tree":

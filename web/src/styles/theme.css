@@ -1738,6 +1738,58 @@ pre,
   color: var(--text-primary);
 }
 
+/* Hard error screen when the plugin registry cannot be loaded */
+.ws-fatal {
+  min-height: 100vh;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.ws-fatal-card {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.ws-fatal-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ws-fatal-title h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.ws-fatal-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.ws-fatal-card .btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 @media (max-width: 767px) {
   .ws-toast-stack {
     bottom: 72px;
@@ -1755,7 +1807,7 @@ pre,
 }
 
 /* ============================================================================
-   Free Sidebar Placement (left/right swap, dock tabs, drag & drop)
+   Free Sidebar Placement (left/right docking, tabs, drag & drop)
    ============================================================================ */
 
 .ws-main-area {

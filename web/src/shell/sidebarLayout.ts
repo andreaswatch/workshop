@@ -246,49 +246,6 @@ export function selectSidebarOnSide(layout: SidebarLayoutState, side: SidebarSid
 }
 
 /**
- * Swap the entire left and right sidebar docks (including active selection and open state).
- */
-export function swapSidebarSides(layout: SidebarLayoutState): SidebarLayoutState {
-  return {
-    ...layout,
-    left: [...layout.right],
-    right: [...layout.left],
-    activeLeft: layout.activeRight,
-    activeRight: layout.activeLeft,
-    leftOpen: layout.right.length > 0 ? layout.rightOpen : false,
-    rightOpen: layout.left.length > 0 ? layout.leftOpen : false,
-  };
-}
-
-/**
- * Swap a specific sidebar with the active sidebar on the opposite side.
- * If the opposite side is empty, moves the sidebar there instead.
- */
-export function swapSidebarWithOpposite(layout: SidebarLayoutState, id: SidebarId): SidebarLayoutState {
-  const sourceSide = getSidebarSide(layout, id);
-  const targetSide = getOppositeSide(sourceSide);
-  const targetList = getSidebarsOnSide(layout, targetSide);
-
-  if (targetList.length === 0) {
-    return moveSidebarToSide(layout, id, targetSide);
-  }
-
-  const targetPartner = getActiveSidebarOnSide(layout, targetSide) ?? targetList[0];
-  const nextLeft = layout.left.map((item) => (item === id ? targetPartner : item === targetPartner ? id : item));
-  const nextRight = layout.right.map((item) => (item === id ? targetPartner : item === targetPartner ? id : item));
-
-  return {
-    ...layout,
-    left: nextLeft,
-    right: nextRight,
-    activeLeft: sourceSide === "left" ? targetPartner : id,
-    activeRight: sourceSide === "right" ? targetPartner : id,
-    leftOpen: sourceSide === "left" ? layout.rightOpen || layout.left.length > 1 : true,
-    rightOpen: sourceSide === "right" ? layout.leftOpen || layout.right.length > 1 : true,
-  };
-}
-
-/**
  * Move a single sidebar to the target side (docking alongside any existing sidebars on that side).
  */
 export function moveSidebarToSide(layout: SidebarLayoutState, id: SidebarId, targetSide: SidebarSide): SidebarLayoutState {

@@ -21,10 +21,8 @@ interface WorkshopSidebarProps {
   open: boolean;
   width: number;
   side?: SidebarSide;
-  hasOppositeSidebar?: boolean;
   draggingResizer?: boolean;
   onCollapse: () => void;
-  onSwapWithOpposite?: () => void;
   onMoveToOpposite?: () => void;
   onStartDrag?: (id: SidebarId, e: React.PointerEvent) => void;
   onOpenContextMenu?: (id: SidebarId, e: React.MouseEvent) => void;
@@ -39,10 +37,8 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
   open,
   width,
   side = "left",
-  hasOppositeSidebar = true,
   draggingResizer = false,
   onCollapse,
-  onSwapWithOpposite,
   onMoveToOpposite,
   onStartDrag,
   onOpenContextMenu,
@@ -109,7 +105,7 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
       >
         <div
           className={`ws-sidebar-title ${!isMobile ? "ws-sidebar-drag-handle" : ""}`}
-          title={!isMobile ? "Drag to swap or move Workshop sidebar to the other side (right-click for options)" : undefined}
+          title={!isMobile ? "Drag to move Workshop sidebar to the other side (right-click for options)" : undefined}
           onPointerDown={!isMobile && onStartDrag ? (e) => onStartDrag("explorer", e) : undefined}
         >
           {!isMobile && <GripVertical size={13} className="ws-drag-grip" />}
@@ -146,24 +142,12 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
           >
             <RefreshCw size={13} />
           </button>
-          {!isMobile && (onSwapWithOpposite || onMoveToOpposite) && (
+          {!isMobile && onMoveToOpposite && (
             <button
               id="btn-move-explorer-sidebar"
               className="btn btn-ghost btn-icon"
-              title={
-                hasOppositeSidebar
-                  ? `Swap with ${oppositeSide} sidebar (Shift+click to dock together on ${oppositeSide})`
-                  : `Move Workshop sidebar to ${oppositeSide}`
-              }
-              onClick={(e) => {
-                if (e.shiftKey && onMoveToOpposite) {
-                  onMoveToOpposite();
-                } else if (onSwapWithOpposite) {
-                  onSwapWithOpposite();
-                } else if (onMoveToOpposite) {
-                  onMoveToOpposite();
-                }
-              }}
+              title={`Move Workshop sidebar to ${oppositeSide}`}
+              onClick={onMoveToOpposite}
             >
               <ArrowLeftRight size={13} />
             </button>

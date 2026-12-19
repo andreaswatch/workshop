@@ -43,7 +43,7 @@ This workspace also runs the **Workshop Web OS**: a FastAPI backend (`scripts/we
 - `ui_open_file(path, plugin_id?)` - open a file from `data/` in its matching plugin.
 - `ui_call_plugin(plugin_id, action, params?)` - invoke a plugin action.
 - `solidcraft_call(action, params?)` - drive SolidCraft 3D CAD directly.
-- `ui_swap_sidebars` / `ui_move_sidebar` / `ui_notify` - arrange sidebars, show toasts.
+- `ui_move_sidebar` / `ui_notify` - arrange sidebars, show toasts.
 
 ### Access Path 2: Loopback HTTP Bridge (works from any shell)
 
@@ -60,7 +60,7 @@ curl -s -X POST http://127.0.0.1:8090/api/bridge/call \
   -d '{"method":"plugin.call","params":{"plugin_id":"solidcraft","action":"inspect"}}'
 ```
 
-Bridge methods: `ui.open_plugin`, `ui.open_file`, `ui.focus_panel`, `ui.close_panel`, `plugin.call`, `ui.swap_sidebars`, `ui.move_sidebar`, `ui.notify`.
+Bridge methods: `ui.open_plugin`, `ui.open_file`, `ui.focus_panel`, `ui.close_panel`, `plugin.call`, `ui.move_sidebar`, `ui.notify`.
 
 ### Driving SolidCraft 3D (WASM CAD)
 

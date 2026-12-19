@@ -26,12 +26,10 @@ interface AgentSidebarProps {
   open: boolean;
   width: number;
   side?: SidebarSide;
-  hasOppositeSidebar?: boolean;
   draggingResizer?: boolean;
   bridgeStatus: BridgeStatus;
   activeContextLabel: string;
   onClose: () => void;
-  onSwapWithOpposite?: () => void;
   onMoveToOpposite?: () => void;
   onStartDrag?: (id: SidebarId, e: React.PointerEvent) => void;
   onOpenContextMenu?: (id: SidebarId, e: React.MouseEvent) => void;
@@ -45,7 +43,7 @@ const SIDE_BAR_TEXT: Record<AgentSidebarId, { title: string; shortTitle: string;
     frameTitle: "Antigravity Agent Hub",
     reload: "Reload Antigravity Hub",
     openTab: "Open Antigravity in new tab",
-    drag: "Drag to swap or move Antigravity sidebar to the other side (right-click for options)",
+    drag: "Drag to move Antigravity sidebar to the other side (right-click for options)",
     aria: "Antigravity AI Sidebar",
   },
   opencode: {
@@ -54,7 +52,7 @@ const SIDE_BAR_TEXT: Record<AgentSidebarId, { title: string; shortTitle: string;
     frameTitle: "OpenCode Agent Web UI",
     reload: "Reload OpenCode Web UI",
     openTab: "Open OpenCode in new tab",
-    drag: "Drag to swap or move OpenCode sidebar to the other side (right-click for options)",
+    drag: "Drag to move OpenCode sidebar to the other side (right-click for options)",
     aria: "OpenCode AI Sidebar",
   },
 };
@@ -71,12 +69,10 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
   open,
   width,
   side = "right",
-  hasOppositeSidebar = true,
   draggingResizer = false,
   bridgeStatus,
   activeContextLabel,
   onClose,
-  onSwapWithOpposite,
   onMoveToOpposite,
   onStartDrag,
   onOpenContextMenu,
@@ -169,24 +165,12 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
           >
             <ExternalLink size={14} />
           </a>
-          {!isMobile && (onSwapWithOpposite || onMoveToOpposite) && (
+          {!isMobile && onMoveToOpposite && (
             <button
               id={agentId === "opencode" ? "btn-move-opencode-sidebar" : "btn-move-ai-sidebar"}
               className="btn btn-ghost btn-icon"
-              title={
-                hasOppositeSidebar
-                  ? `Swap with ${oppositeSide} sidebar (Shift+click to dock together on ${oppositeSide})`
-                  : `Move ${text.shortTitle} sidebar to ${oppositeSide}`
-              }
-              onClick={(e) => {
-                if (e.shiftKey && onMoveToOpposite) {
-                  onMoveToOpposite();
-                } else if (onSwapWithOpposite) {
-                  onSwapWithOpposite();
-                } else if (onMoveToOpposite) {
-                  onMoveToOpposite();
-                }
-              }}
+              title={`Move ${text.shortTitle} sidebar to ${oppositeSide}`}
+              onClick={onMoveToOpposite}
             >
               <ArrowLeftRight size={13} />
             </button>

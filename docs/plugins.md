@@ -109,7 +109,7 @@ curl -s -X POST http://127.0.0.1:8090/api/bridge/call \
   -d '{"method":"plugin.call","params":{"plugin_id":"solidcraft","action":"inspect"}}'
 ```
 
-Methods: `ui.open_plugin`, `ui.open_file`, `ui.focus_panel`, `ui.close_panel`, `plugin.call`, `ui.swap_sidebars`, `ui.move_sidebar`, `ui.notify`.
+Methods: `ui.open_plugin`, `ui.open_file`, `ui.focus_panel`, `ui.close_panel`, `plugin.call`, `ui.move_sidebar`, `ui.notify`.
 
 ### Exposed MCP Tools
 
@@ -124,9 +124,9 @@ Methods: `ui.open_plugin`, `ui.open_file`, `ui.focus_panel`, `ui.close_panel`, `
 
 The built-in `solidcraft` plugin embeds `/solidcraft/index.html` same-origin so both `window.solidcraft` (`document.import`, `document.export`, `document.saved`, `execute`, `inspect`, `ui.documents`, `ui.screenshot`) and SolidCraft Web's WASM file-drop VFS pipeline are available. JSON designs (`.sc.json` / JSON `.sc`) load and save directly via `document.import` / `document.export` against `/api/fs/*`, while `.step`, `.stp`, `.igs`, `.iges`, `.stl`, `.glb`, `.gltf`, `.3mf`, `.obj`, and binary `.sc` containers are streamed from `/api/fs/read?raw=true` into SolidCraft Web's native WASM importer.
 
-## 4. Freely Swappable Sidebars
+## 4. Freely Movable Sidebars
 
-The Workshop Explorer, Antigravity and OpenCode sidebars can each dock on the **left or right**. Drag a sidebar header onto the drop zone of the opposite side to swap or dock together (tabs), click the swap icon in its header (Shift+click docks together), right-click a header for a placement menu, or use the buttons in the activity rail of the side the sidebar is docked on. Layout and widths persist in `localStorage` (`workshop_sidebar_layout_v1`). Sidebars are never unmounted when moved, so both agent iframes keep their sessions. MCP: `ui_swap_sidebars()` and `ui_move_sidebar(sidebar_id, side, swap?)`, where `sidebar_id` is `explorer`, `ai`, or `opencode`.
+The Workshop Explorer, Antigravity and OpenCode sidebars can each dock on the **left or right**. Drag a sidebar header onto the drop zone of the opposite side to dock it there (as tabs alongside existing sidebars), click the move icon in its header, right-click a header for a placement menu, or use the buttons in the activity rail of the side the sidebar is docked on. Layout and widths persist in `localStorage` (`workshop_sidebar_layout_v1`). Sidebars are never unmounted when moved, so both agent iframes keep their sessions. MCP: `ui_move_sidebar(sidebar_id, side)`, where `sidebar_id` is `explorer`, `ai`, or `opencode`.
 
 ## 5. Shared Sessions Across Devices
 
