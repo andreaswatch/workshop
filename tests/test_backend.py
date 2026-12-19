@@ -450,3 +450,55 @@ def test_text_to_cad_plugin_is_listed(tmp_path: Path) -> None:
     viewer = next(p for p in plugins if p["id"] == "text-to-cad")
     assert viewer["kind"] == "iframe"
     assert viewer["entry"] == "/ttc/"
+
+
+def test_terminal_websocket_pty_shell(tmp_path: Path) -> None:
+    import asyncio
+    import socket
+
+    import uvicorn
+    import websockets
+
+    data_dir = _copy_example_data(tmp_path)
+    app = create_app(data_dir=data_dir)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(50):
+            if server.started:
+                break
+            time.sleep(0.05)
+        assert server.started
+
+        async def _run_shell() -> str:
+            url = f"ws://127.0.0.1:{port}/api/terminal/ws?cols=100&rows=30"
+            async with websockets.connect(url) as ws:
+                await ws.send(json.dumps({"type": "ping"}))
+                for _ in range(20):
+                    msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+                    if msg["type"] == "pong":
+                        break
+                else:
+                    raise AssertionError("terminal did not answer ping")
+
+                await ws.send(json.dumps({"type": "input", "data": "echo workshop-terminal-ok\r"}))
+                collected = ""
+                while "workshop-terminal-ok" not in collected:
+                    msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+                    if msg["type"] == "output":
+                        collected += msg["data"]
+                    elif msg["type"] == "exit":
+                        break
+                return collected
+
+        output = asyncio.run(_run_shell())
+        assert "workshop-terminal-ok" in output
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)

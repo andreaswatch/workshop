@@ -31,6 +31,7 @@ from backend.solidcraft import (
     solidcraft_target_dir,
     update_solidcraft_web,
 )
+from backend.terminal import create_terminal_router
 from backend.voice import create_voice_router
 
 mimetypes.add_type("application/wasm", ".wasm")
@@ -86,6 +87,7 @@ def create_app(
     app.include_router(create_fs_router(get_data_dir, on_fs_change=on_fs_change, get_repo_root=get_repo_root))
     app.include_router(create_plugins_router(get_data_dir))
     app.include_router(create_bridge_router(hub))
+    app.include_router(create_terminal_router(get_data_dir, get_repo_root))
     app.include_router(create_voice_router(get_data_dir))
     app.include_router(create_cad_proxy_router())
 

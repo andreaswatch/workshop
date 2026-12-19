@@ -19,6 +19,8 @@
     "@codemirror/state": "^6.4.1",
     "@codemirror/theme-one-dark": "^6.1.2",
     "@codemirror/view": "^6.35.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "dockview": "^4.1.0",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",

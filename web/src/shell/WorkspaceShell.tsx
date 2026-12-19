@@ -31,6 +31,7 @@ import { WorkshopProvider } from "../plugins/workshop/WorkshopContext";
 import { WorkshopSidebar } from "../plugins/workshop/WorkshopSidebar";
 import { panelIdForSelection, type ExplorerSelection } from "../plugins/workshop/types";
 import { SolidCraftPlugin } from "../plugins/solidcraft/SolidCraftPlugin";
+import { TerminalPlugin } from "../plugins/terminal/TerminalPlugin";
 import { AgentSidebar } from "./AiSidebar";
 import { PluginIcon } from "./PluginIcon";
 import {
@@ -82,6 +83,7 @@ interface OpenPanelRecord {
 
 const BUILTIN_COMPONENTS: Record<string, React.FC<PluginProps>> = {
   workshop: WorkshopPlugin,
+  terminal: TerminalPlugin,
   solidcraft: SolidCraftPlugin,
 };
 
@@ -95,6 +97,16 @@ const FALLBACK_PLUGINS: PluginManifest[] = [
     singleton: false,
     order: 10,
     fileExtensions: [".yaml", ".yml", ".md", ".json", ".txt", ".py", ".ts", ".js"],
+  },
+  {
+    id: "terminal",
+    name: "Terminal",
+    shortName: "Terminal",
+    icon: "terminal",
+    kind: "builtin",
+    singleton: true,
+    order: 20,
+    fileExtensions: [],
   },
   {
     id: "solidcraft",
@@ -277,6 +289,7 @@ export const WorkspaceShell: React.FC = () => {
   const [updatingRepos, setUpdatingRepos] = useState(false);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const mobileNavRef = useRef<HTMLElement | null>(null);
   const dockApiRef = useRef<DockviewApi | null>(null);
   const dockHostRef = useRef<HTMLDivElement | null>(null);
   const actionHandlersRef = useRef<Map<string, PluginActionHandler>>(new Map());
@@ -297,6 +310,24 @@ export const WorkspaceShell: React.FC = () => {
       setMobileAiOpen(false);
       setMobileOpencodeOpen(false);
     }
+  }, [isMobile]);
+
+  // Expose the mobile bottom nav height to CSS so AI drawers never cover it
+  useEffect(() => {
+    const el = isMobile ? mobileNavRef.current : null;
+    const root = document.documentElement;
+    if (!el) {
+      root.style.removeProperty("--ws-mobile-nav-h");
+      return;
+    }
+    const update = () => root.style.setProperty("--ws-mobile-nav-h", `${el.offsetHeight}px`);
+    update();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    if (ro) ro.observe(el);
+    return () => {
+      ro?.disconnect();
+      root.style.removeProperty("--ws-mobile-nav-h");
+    };
   }, [isMobile]);
 
   // Persist desktop sidebar dock configuration across reloads
@@ -921,6 +952,9 @@ export const WorkspaceShell: React.FC = () => {
           >
             <Layers size={14} /> Open Projects
           </button>
+          <button className="btn" onClick={() => openPlugin("terminal")}>
+            <Terminal size={14} /> Open Terminal
+          </button>
           <button className="btn" onClick={() => openPlugin("solidcraft")}>
             <Box size={14} /> Open SolidCraft 3D
           </button>
@@ -1288,15 +1322,6 @@ export const WorkspaceShell: React.FC = () => {
                   >
                     <Puzzle size={16} />
                   </button>
-                  <button
-                    id="mobile-btn-ai"
-                    className="btn btn-primary"
-                    style={{ padding: "5px 10px" }}
-                    onClick={() => setMobileAiOpen(true)}
-                  >
-                    <Bot size={15} />
-                    <span>AI</span>
-                  </button>
                 </div>
               </header>
 
@@ -1350,7 +1375,7 @@ export const WorkspaceShell: React.FC = () => {
                 })}
               </div>
 
-              <nav className="ws-mobile-nav" aria-label="Mobile Navigation">
+              <nav ref={mobileNavRef} className="ws-mobile-nav" aria-label="Mobile Navigation">
                 <button
                   id="mobile-nav-workshop"
                   className={`ws-mobile-nav-btn ${mobileShowExplorer && !mobileAiOpen && !mobileOpencodeOpen ? "active" : ""}`}

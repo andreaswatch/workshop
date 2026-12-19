@@ -155,3 +155,14 @@ The `text-to-cad` drop-in plugin embeds the viewer of the local **cad** engine a
 - `/<document-uuid>` - a document page the viewer navigated to.
 
 The engine is discovered from the cad state folder (`CAD_STATE_DIR`, default `~/.local/state/cad`: token in `engines/token`, port from the engine record or 3245; `CAD_ENGINE_URL` overrides the base URL). Like the rest of the Web UI's file API, the proxy is reachable wherever the Web UI is (bind address, reverse-proxy auth): the engine can read the whole local filesystem and build documents by running scripts, so keep the Web UI itself access-controlled. Start the engine with `cad server start`.
+
+## 7. Terminal Plugin
+
+The built-in `terminal` plugin opens a real OS shell in an editor tab (`backend/terminal.py`, frontend `web/src/plugins/terminal/TerminalPlugin.tsx`). Each browser session gets its own PTY-backed interactive shell, so prompts, colours, Ctrl-C and job control behave like a local terminal; the tab stays alive in the background like any other editor tab.
+
+- **WebSocket:** `/api/terminal/ws?cols=100&rows=30&cwd=<optional path>`. The default working directory is the workshop data directory; `cwd` may be absolute or relative to it.
+- **Protocol:** JSON text frames. Client sends `{"type": "input", "data": "..."}`, `{"type": "resize", "cols": 120, "rows": 30}` or `{"type": "ping"}`; the server answers with `{"type": "output", "data": "..."}`, `{"type": "exit", "code": 0}` or `{"type": "pong"}`.
+- **Agent control:** `ui_call_plugin("terminal", "run", {"command": "git status"})` types a command; `send` writes raw input, `read` returns the last N lines (`{"lines": 200}`), `clear` wipes the screen and `restart` starts a fresh shell.
+- **Touch screens:** one-finger swipes scroll the buffer with momentum (arrow keys are sent in full-screen TUIs such as vim or less). On coarse-pointer devices an accessory key bar adds Esc, Tab, arrows, Home/End, PgUp/PgDn, Ctrl/Alt modifiers (sticky for the next typed character), ^C/^D/^Z and a clipboard paste button. Soft-keyboard autocorrect, autocapitalization and spellcheck are disabled for the terminal input.
+
+Because this exposes a full shell on the Workshop OS host, keep the Web UI itself access-controlled (same rule as the CAD engine proxy above).
