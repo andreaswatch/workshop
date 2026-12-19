@@ -182,9 +182,11 @@ var of=window.fetch;window.fetch=function(a,b){try{
   var url=req?req.url:String(a);
   var abs=null;try{abs=new URL(url,location.href);}catch(e){}
   var same=abs?(abs.origin===location.origin):true;
-  var target=prefix(url);
-  if(req){var nr=new Request(target,req);if(same){nr.headers.set('X-Workshop-Agent','opencode');}a=nr;}
-  else{a=target;if(same){b=Object.assign({},b||{});b.headers=new Headers(b.headers||{});b.headers.set('X-Workshop-Agent','opencode');}}
+  // Never rebuild a Request: new Request(url, req) turns its body into a stream, and the
+  // browser then fails to send it (e.g. POST .../prompt_async). Tag it for the gateway
+  // instead, which routes X-Workshop-Agent: opencode traffic to the OpenCode upstream.
+  if(req){if(same){try{req.headers.set('X-Workshop-Agent','opencode');}catch(e){}}a=req;}
+  else{a=prefix(url);if(same){b=Object.assign({},b||{});b.headers=new Headers(b.headers||{});b.headers.set('X-Workshop-Agent','opencode');}}
 }catch(e){}return of.call(this,a,b);};
 if(window.EventSource){var OE=window.EventSource;window.EventSource=function(u,o){return new OE(prefix(String(u)),o);};}
 if(window.WebSocket){var OW=window.WebSocket;window.WebSocket=function(u,p){return new OW(prefix(String(u)),p);};}
