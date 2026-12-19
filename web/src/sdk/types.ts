@@ -86,6 +86,8 @@ export interface AppConfig {
   agents_url: string;
   opencode_url: string;
   data_dir_name: string;
+  /** Public MCP endpoint path for external agents (default "/mcp"). */
+  mcp_path?: string;
   /** False when the data dir is the repo root itself (OS tree would duplicate the data tree). */
   os_available?: boolean;
   os_root_name?: string;

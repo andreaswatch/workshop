@@ -23,6 +23,25 @@ async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export interface AgentToken {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  created_at: string;
+  last_used_at: string | null;
+  revoked: boolean;
+}
+
+export interface BrowserSession {
+  client_id: string;
+  name: string;
+  device: string;
+  connected_at: number;
+  last_seen: number;
+  state: Record<string, any>;
+}
+
 export const hostApi = {
   fetchConfig: () => jsonFetch<AppConfig>("/api/config"),
   fetchPlugins: async (): Promise<PluginManifest[]> => {
@@ -43,6 +62,22 @@ export const hostApi = {
     }),
   updateRepos: () => jsonFetch<any>("/api/update", { method: "POST" }),
   restartServer: () => jsonFetch<any>("/api/restart", { method: "POST" }),
+
+  sessions: () => jsonFetch<{ sessions: BrowserSession[] }>("/api/sessions"),
+
+  tokens: {
+    list: () => jsonFetch<{ tokens: AgentToken[] }>("/api/tokens"),
+    create: (name: string, scopes: string[]) =>
+      jsonFetch<{ token: string; record: AgentToken }>("/api/tokens", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, scopes }),
+      }),
+    revoke: (id: string) =>
+      jsonFetch<{ ok: boolean; id: string }>(`/api/tokens/${encodeURIComponent(id)}/revoke`, {
+        method: "POST",
+      }),
+  },
 
   fs: {
     tree: async (path = "", depth = 5): Promise<FsTreeNode> => {

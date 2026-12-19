@@ -17,6 +17,7 @@ class BrowserClient:
     client_id: str
     device: str
     websocket: WebSocket
+    name: str = ""
     connected_at: float = field(default_factory=time.time)
     last_seen: float = field(default_factory=time.time)
     state: dict[str, Any] = field(default_factory=dict)
@@ -24,6 +25,7 @@ class BrowserClient:
     def summary(self) -> dict[str, Any]:
         return {
             "client_id": self.client_id,
+            "name": self.name,
             "device": self.device,
             "connected_at": self.connected_at,
             "last_seen": self.last_seen,
@@ -38,10 +40,16 @@ class BridgeHub:
         self._clients: dict[str, BrowserClient] = {}
         self._pending: dict[str, asyncio.Future[Any]] = {}
 
-    def register(self, client_id: str, device: str, websocket: WebSocket) -> BrowserClient:
-        client = BrowserClient(client_id=client_id, device=device, websocket=websocket)
+    def register(self, client_id: str, device: str, websocket: WebSocket, name: str = "") -> BrowserClient:
+        client = BrowserClient(client_id=client_id, device=device, websocket=websocket, name=name)
         self._clients[client_id] = client
         return client
+
+    def rename(self, client_id: str, name: str) -> None:
+        client = self._clients.get(client_id)
+        if client is not None:
+            client.name = name
+            client.last_seen = time.time()
 
     def unregister(self, client_id: str, websocket: WebSocket) -> None:
         current = self._clients.get(client_id)
@@ -67,17 +75,22 @@ class BridgeHub:
         ordered = sorted(self._clients.values(), key=lambda c: c.last_seen, reverse=True)
         return [c.summary() for c in ordered]
 
-    def pick_client(self, client_id: str | None = None) -> BrowserClient:
+    def pick_client(self, target: str | None = None) -> BrowserClient:
+        """Resolve a browser client by client_id or session name (default: most recent)."""
         if not self._clients:
             raise HTTPException(
                 status_code=503,
                 detail="No Workshop Web UI browser session is currently connected.",
             )
-        if client_id:
-            client = self._clients.get(client_id)
-            if client is None:
-                raise HTTPException(status_code=404, detail=f"Browser client '{client_id}' is not connected.")
-            return client
+        if target:
+            client = self._clients.get(target)
+            if client is not None:
+                return client
+            wanted = target.strip().lower()
+            named = [c for c in self._clients.values() if c.name and c.name.strip().lower() == wanted]
+            if named:
+                return max(named, key=lambda c: c.last_seen)
+            raise HTTPException(status_code=404, detail=f"Browser session '{target}' is not connected.")
         # Prefer the most recently active client
         return max(self._clients.values(), key=lambda c: c.last_seen)
 
@@ -147,10 +160,11 @@ def create_bridge_router(hub: BridgeHub) -> APIRouter:
         websocket: WebSocket,
         client_id: str = Query(default=""),
         device: str = Query(default="desktop"),
+        name: str = Query(default=""),
     ) -> None:
         cid = client_id.strip() or uuid.uuid4().hex[:12]
         await websocket.accept()
-        hub.register(cid, device, websocket)
+        hub.register(cid, device, websocket, name=name.strip())
         await websocket.send_json({"type": "hello", "client_id": cid})
         try:
             while True:
@@ -158,6 +172,8 @@ def create_bridge_router(hub: BridgeHub) -> APIRouter:
                 mtype = msg.get("type")
                 if mtype == "state_update":
                     hub.update_state(cid, msg.get("state") or {})
+                elif mtype == "rename":
+                    hub.rename(cid, str(msg.get("name") or "").strip())
                 elif mtype == "rpc_response":
                     hub.resolve_rpc(
                         str(msg.get("id", "")),

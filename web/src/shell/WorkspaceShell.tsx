@@ -61,7 +61,8 @@ import {
   toggleSidebarInLayout,
 } from "./sidebarLayout";
 import { applyTheme, getTheme, type Theme } from "./theme";
-import { useBridge, type BridgeStatePayload } from "./useBridge";
+import { loadSessionName, saveSessionName, useBridge, type BridgeStatePayload } from "./useBridge";
+import { AgentAccessSection } from "./AgentAccessSection";
 
 interface ToastItem {
   id: string;
@@ -253,6 +254,11 @@ function resolveDesiredPanelId(
 export const WorkspaceShell: React.FC = () => {
   const isMobile = useIsMobile();
   const [theme, setThemeState] = useState<Theme>(() => getTheme());
+  const [sessionName, setSessionName] = useState<string>(() => loadSessionName());
+  const renameSession = useCallback((name: string) => {
+    saveSessionName(name);
+    setSessionName(name);
+  }, []);
   const toggleTheme = useCallback(() => {
     const next: Theme = theme === "dark" ? "light" : "dark";
     applyTheme(next);
@@ -871,11 +877,12 @@ export const WorkspaceShell: React.FC = () => {
     });
   }, []);
 
-  const { status: bridgeStatus } = useBridge(
+  const { status: bridgeStatus, clientId: bridgeClientId } = useBridge(
     isMobile ? "mobile" : "desktop",
     bridgeState,
     executeBridgeRpc,
-    handleFsChanged
+    handleFsChanged,
+    sessionName
   );
 
   // Desktop Left / Right Sidebar resize drag (dynamically targets whichever sidebar is active on that side)
@@ -1011,9 +1018,16 @@ export const WorkspaceShell: React.FC = () => {
           </p>
           <pre className="ws-pre">{opencodeMcpSnippet}</pre>
         </div>
+
+        <AgentAccessSection
+          mcpPath={config?.mcp_path || "/mcp"}
+          clientId={bridgeClientId}
+          sessionName={sessionName}
+          onRenameSession={renameSession}
+        />
       </div>
     );
-  }, [plugins, openPlugin]);
+  }, [plugins, openPlugin, config, bridgeClientId, sessionName, renameSession]);
 
   const HomePanel = useCallback(() => <div className="ws-watermark">{renderHomeContent()}</div>, [renderHomeContent]);
 

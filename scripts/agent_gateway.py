@@ -351,6 +351,7 @@ def is_webui_request(target: str, hd: dict[str, str], webui_port: int) -> bool:
     path, _, query = target.partition("?")
     if (
         path in WEBUI_PATHS
+        or path == "/mcp"
         or path.startswith("/api/")
         or path.startswith("/ui/")
         or path.startswith("/plugins/")
@@ -528,28 +529,34 @@ def make_handler(
         headers = [tuple(l.split(":", 1)) for l in lines[1:] if ":" in l]
         hd = {k.strip().lower(): v.strip() for k, v in headers}
 
-        if not no_auth and not agent_jobs.has_password(data_dir):
-            return await respond(cw, "503 Service Unavailable",
-                                 b"No agent password set. Run: python3 scripts/web_ui.py --set-agent-password",
-                                 "text/plain")
-        cookie_ok = no_auth or f"agyhub={session_cookie(data_dir)}" in hd.get("cookie", "")
+        # /mcp authenticates its clients with bearer tokens inside the Web UI backend,
+        # so it bypasses the gateway's cookie login (and is safe behind an NPM location
+        # with auth_basic off).
+        is_mcp = target.partition("?")[0] == "/mcp"
 
-        if not no_auth and target.startswith("/__login") and method == "POST":
-            n = int(hd.get("content-length", "0"))
-            body = (await cr.readexactly(n)).decode() if n else ""
-            pw = parse_qs(body).get("password", [""])[0]
-            if agent_jobs.check_password(data_dir, pw):
-                return await respond(cw, "303 See Other", b"", extra=(
-                    f"Set-Cookie: agyhub={session_cookie(data_dir)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
-                    + ("; Secure" if hd.get("x-forwarded-proto") == "https" else ""),
-                    "Location: /__open"))
-            await asyncio.sleep(1)
-            return await respond(cw, "401 Unauthorized", (LOGIN_HTML % '<p class=e>Wrong password</p>').encode())
+        if not is_mcp:
+            if not no_auth and not agent_jobs.has_password(data_dir):
+                return await respond(cw, "503 Service Unavailable",
+                                     b"No agent password set. Run: python3 scripts/web_ui.py --set-agent-password",
+                                     "text/plain")
+            cookie_ok = no_auth or f"agyhub={session_cookie(data_dir)}" in hd.get("cookie", "")
 
-        if not cookie_ok:
-            if method == "GET" and "upgrade" not in hd:
-                return await respond(cw, "200 OK", (LOGIN_HTML % "").encode())
-            return await respond(cw, "401 Unauthorized", b"unauthorized", "text/plain")
+            if not no_auth and target.startswith("/__login") and method == "POST":
+                n = int(hd.get("content-length", "0"))
+                body = (await cr.readexactly(n)).decode() if n else ""
+                pw = parse_qs(body).get("password", [""])[0]
+                if agent_jobs.check_password(data_dir, pw):
+                    return await respond(cw, "303 See Other", b"", extra=(
+                        f"Set-Cookie: agyhub={session_cookie(data_dir)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+                        + ("; Secure" if hd.get("x-forwarded-proto") == "https" else ""),
+                        "Location: /__open"))
+                await asyncio.sleep(1)
+                return await respond(cw, "401 Unauthorized", (LOGIN_HTML % '<p class=e>Wrong password</p>').encode())
+
+            if not cookie_ok:
+                if method == "GET" and "upgrade" not in hd:
+                    return await respond(cw, "200 OK", (LOGIN_HTML % "").encode())
+                return await respond(cw, "401 Unauthorized", b"unauthorized", "text/plain")
 
         to_opencode = bool(opencode_port) and is_opencode_request(target, hd)
         if to_opencode:

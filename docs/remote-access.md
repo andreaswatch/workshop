@@ -3,6 +3,9 @@
 Goal: one HTTPS hostname and one standard NPM Basic Auth login (Access List) for the
 Workshop Inventory Web UI, the embedded Antigravity UI (`agy --hub`) and the OpenCode UI.
 
+For giving external agents and chatbots (Gemini CLI, Claude, Copilot, ...) access via
+MCP bearer tokens, see [external-agents.md](./external-agents.md).
+
 ```
 Browser ──HTTPS + Basic Auth──> NPM (workshop.example.com)
                                  └─> <docker-bridge>:4401 (agent_gateway.py --no-auth)

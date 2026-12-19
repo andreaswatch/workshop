@@ -35,17 +35,41 @@ export interface BridgeStatePayload {
 
 export type RpcExecutor = (method: string, params: Record<string, any>) => Promise<any>;
 
+const CLIENT_ID_KEY = "workshop_os_client_id";
+export const SESSION_NAME_KEY = "workshop_os_session_name";
+
+function randomId(device: string): string {
+  return `${device}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Persistent per-device client id (localStorage survives browser restarts). */
 function getStableClientId(device: string): string {
-  const key = "workshop_os_client_id";
   try {
-    let existing = sessionStorage.getItem(key);
+    let existing = localStorage.getItem(CLIENT_ID_KEY);
     if (!existing) {
-      existing = `${device}-${Math.random().toString(36).slice(2, 10)}`;
-      sessionStorage.setItem(key, existing);
+      existing = randomId(device);
+      localStorage.setItem(CLIENT_ID_KEY, existing);
     }
     return existing;
   } catch {
-    return `${device}-${Math.random().toString(36).slice(2, 10)}`;
+    return randomId(device);
+  }
+}
+
+export function loadSessionName(): string {
+  try {
+    return localStorage.getItem(SESSION_NAME_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveSessionName(name: string): void {
+  try {
+    if (name) localStorage.setItem(SESSION_NAME_KEY, name);
+    else localStorage.removeItem(SESSION_NAME_KEY);
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -53,7 +77,8 @@ export function useBridge(
   device: "desktop" | "mobile",
   statePayload: BridgeStatePayload,
   rpcExecutor: RpcExecutor,
-  onFsChanged: (event: { event: string; path: string }) => void
+  onFsChanged: (event: { event: string; path: string }) => void,
+  sessionName: string = ""
 ) {
   const [status, setStatus] = useState<BridgeStatus>("connecting");
   const [clientId, setClientId] = useState<string>(() => getStableClientId(device));
@@ -79,7 +104,8 @@ export function useBridge(
       if (closed) return;
       setStatus("connecting");
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      const url = `${proto}//${location.host}/api/ws?client_id=${encodeURIComponent(cid)}&device=${encodeURIComponent(device)}`;
+      const nameParam = sessionName ? `&name=${encodeURIComponent(sessionName)}` : "";
+      const url = `${proto}//${location.host}/api/ws?client_id=${encodeURIComponent(cid)}&device=${encodeURIComponent(device)}${nameParam}`;
       let ws: WebSocket;
       try {
         ws = new WebSocket(url);
@@ -161,7 +187,7 @@ export function useBridge(
       if (pingTimer !== null) window.clearInterval(pingTimer);
       wsRef.current?.close();
     };
-  }, [device]);
+  }, [device, sessionName]);
 
   // Push state updates whenever UI state changes
   useEffect(() => {

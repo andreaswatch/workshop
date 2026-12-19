@@ -45,6 +45,8 @@ This workspace also runs the **Workshop Web OS**: a FastAPI backend (`scripts/we
 - `solidcraft_call(action, params?)` - drive SolidCraft 3D CAD directly.
 - `ui_move_sidebar` / `ui_notify` - arrange sidebars, show toasts.
 
+For external agents and chatbots that cannot run a local stdio server, the Web UI also serves the same tools over MCP Streamable HTTP at `POST /mcp`, authenticated with per-agent bearer tokens (`read` / `control` scopes) managed in the Home tab. Setup and client configs: [docs/external-agents.md](./docs/external-agents.md).
+
 ### Access Path 2: Loopback HTTP Bridge (works from any shell)
 
 If your session has no MCP tools, call the same backend endpoints directly (loopback-only, so run on the Workshop OS host):

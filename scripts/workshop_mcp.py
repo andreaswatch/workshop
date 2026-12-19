@@ -79,7 +79,7 @@ def _bridge_call(
 
 @mcp.tool()
 def ui_list_clients() -> dict[str, Any]:
-    """List all connected Workshop Web OS browser sessions (desktop and mobile) with their latest state."""
+    """List all connected Workshop Web OS browser sessions (named per device) with their latest state."""
     return _http_json("GET", "/api/bridge/clients")
 
 
@@ -109,7 +109,7 @@ def ui_open_plugin(
         plugin_id: Plugin identifier (e.g. 'workshop', 'solidcraft', or a drop-in plugin ID; 'files' aliases to 'workshop').
         params: Optional initial parameters passed to the plugin.
         position: Optional desktop Dockview placement ('active', 'right', 'left', 'bottom').
-        client_id: Optional target browser client_id (defaults to the most recently active client).
+        client_id: Optional target browser session by client_id or session name (defaults to the most recently active session).
     """
     return _bridge_call(
         "ui.open_plugin",
@@ -129,7 +129,7 @@ def ui_open_file(
     Args:
         path: Path relative to workshop-data (e.g. 'projects/P-004-cnc-controller/CNC_Speed_Console_ESP32OnPCB.sc').
         plugin_id: Optional explicit plugin override (defaults to file extension routing).
-        client_id: Optional target browser client_id.
+        client_id: Optional target browser session by client_id or session name.
     """
     return _bridge_call(
         "ui.open_file",
@@ -211,7 +211,7 @@ def ui_move_sidebar(
     Args:
         sidebar_id: 'explorer' (Workshop), 'ai' (Antigravity), or 'opencode' (OpenCode).
         side: 'left' or 'right'.
-        client_id: Optional target browser client_id.
+        client_id: Optional target browser session by client_id or session name.
     """
     return _bridge_call(
         "ui.move_sidebar",
@@ -231,7 +231,7 @@ def ui_notify(
     Args:
         message: Notification message text.
         level: One of 'info', 'success', 'warning', 'error'.
-        client_id: Optional target browser client_id.
+        client_id: Optional target browser session by client_id or session name.
     """
     return _bridge_call(
         "ui.notify",

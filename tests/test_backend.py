@@ -281,7 +281,7 @@ def test_websocket_bridge_rpc_roundtrip(tmp_path: Path) -> None:
         assert server.started
 
         async def _run_roundtrip() -> None:
-            ws_url = f"ws://127.0.0.1:{port}/api/ws?client_id=desktop-test&device=desktop"
+            ws_url = f"ws://127.0.0.1:{port}/api/ws?client_id=desktop-test&device=desktop&name=werkstatt-desktop"
             base_url = f"http://127.0.0.1:{port}"
             async with websockets.connect(ws_url) as ws:
                 hello = json.loads(await ws.recv())
@@ -301,6 +301,24 @@ def test_websocket_bridge_rpc_roundtrip(tmp_path: Path) -> None:
                     r_state = await hc.get("/api/bridge/state")
                     assert r_state.status_code == 200
                     assert r_state.json()["state"]["activePluginId"] == "solidcraft"
+                    assert r_state.json()["name"] == "werkstatt-desktop"
+
+                    # Sessions can be targeted by their persistent name, not only by client_id
+                    r_named = await hc.get("/api/bridge/state", params={"client_id": "werkstatt-desktop"})
+                    assert r_named.status_code == 200
+                    assert r_named.json()["client_id"] == "desktop-test"
+                    r_unknown = await hc.get("/api/bridge/state", params={"client_id": "nope"})
+                    assert r_unknown.status_code == 404
+
+                    r_sessions = await hc.get("/api/sessions")
+                    assert r_sessions.status_code == 200
+                    assert r_sessions.json()["sessions"][0]["name"] == "werkstatt-desktop"
+
+                    # Renaming the session is picked up live
+                    await ws.send(json.dumps({"type": "rename", "name": "renamed-session"}))
+                    await asyncio.sleep(0.05)
+                    r_renamed = await hc.get("/api/bridge/state", params={"client_id": "renamed-session"})
+                    assert r_renamed.status_code == 200
 
                     call_task = asyncio.create_task(
                         hc.post(
@@ -322,6 +340,119 @@ def test_websocket_bridge_rpc_roundtrip(tmp_path: Path) -> None:
     finally:
         server.should_exit = True
         thread.join(timeout=5)
+
+
+def test_mcp_http_endpoint_token_auth_and_scopes(tmp_path: Path) -> None:
+    import yaml as yaml_mod
+
+    data_dir = _copy_example_data(tmp_path)
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    init = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "pytest", "version": "0"}},
+    }
+
+    # No token / invalid token -> 401 with a WWW-Authenticate challenge
+    r_no = client.post("/mcp", json=init)
+    assert r_no.status_code == 401
+    assert "bearer" in r_no.headers["www-authenticate"].lower()
+    r_bad = client.post("/mcp", json=init, headers={"Authorization": "Bearer wsk_deadbeef_nope"})
+    assert r_bad.status_code == 401
+
+    # Token lifecycle: create (read-only), list (hash never exposed), revoke
+    r_create = client.post("/api/tokens", json={"name": "pytest-read", "scopes": ["read"]})
+    assert r_create.status_code == 200
+    token = r_create.json()["token"]
+    token_id = r_create.json()["record"]["id"]
+    assert token.startswith("wsk_")
+    store_file = data_dir / "agent-tokens.yaml"
+    assert store_file.exists()
+    stored = yaml_mod.safe_load(store_file.read_text(encoding="utf-8"))
+    assert token not in store_file.read_text(encoding="utf-8")
+    assert stored["tokens"][0]["hash"] and stored["tokens"][0]["scopes"] == ["read"]
+    listing = client.get("/api/tokens").json()["tokens"]
+    assert listing[0]["name"] == "pytest-read" and "hash" not in listing[0]
+
+    auth = {"Authorization": f"Bearer {token}"}
+
+    # initialize echoes the supported protocol version and identifies the server
+    r_init = client.post("/mcp", json=init, headers=auth)
+    assert r_init.status_code == 200
+    body = r_init.json()
+    assert body["result"]["protocolVersion"] == "2025-06-18"
+    assert body["result"]["serverInfo"]["name"] == "workshop-ui"
+    assert "tools" in body["result"]["capabilities"]
+
+    # Notifications are accepted with 202 and no body
+    r_note = client.post(
+        "/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers=auth
+    )
+    assert r_note.status_code == 202
+
+    # Read-only scope only sees read tools
+    r_tools = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=auth)
+    names = {t["name"] for t in r_tools.json()["result"]["tools"]}
+    assert {"ui_list_sessions", "ui_get_state", "ui_list_plugins"}.issubset(names)
+    assert "solidcraft_call" not in names and "ui_notify" not in names
+
+    # Read tool works without any browser session
+    r_plugins = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "ui_list_plugins", "arguments": {}}},
+        headers=auth,
+    )
+    assert r_plugins.json()["result"]["isError"] is False
+    assert "workshop" in r_plugins.json()["result"]["content"][0]["text"]
+
+    # Control tool with a read-only token is rejected as a tool error, not a crash
+    r_denied = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "ui_notify", "arguments": {"message": "hi"}}},
+        headers=auth,
+    )
+    assert r_denied.json()["result"]["isError"] is True
+    assert "control" in r_denied.json()["result"]["content"][0]["text"]
+
+    # Control token sees control tools; without a browser session the call fails cleanly
+    r_ctrl = client.post("/api/tokens", json={"name": "pytest-control", "scopes": ["control"]})
+    ctrl_token = r_ctrl.json()["token"]
+    assert r_ctrl.json()["record"]["scopes"] == ["read", "control"]
+    ctrl_auth = {"Authorization": f"Bearer {ctrl_token}"}
+    r_tools_ctrl = client.post("/mcp", json={"jsonrpc": "2.0", "id": 5, "method": "tools/list"}, headers=ctrl_auth)
+    ctrl_names = {t["name"] for t in r_tools_ctrl.json()["result"]["tools"]}
+    assert "solidcraft_call" in ctrl_names and "ui_notify" in ctrl_names
+    r_call = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "ui_notify", "arguments": {"message": "hi"}}},
+        headers=ctrl_auth,
+    )
+    assert r_call.json()["result"]["isError"] is True
+    assert "browser session" in r_call.json()["result"]["content"][0]["text"]
+
+    # Unknown method -> JSON-RPC -32601; SSE-only clients get an event stream
+    r_unknown = client.post("/mcp", json={"jsonrpc": "2.0", "id": 7, "method": "nope"}, headers=auth)
+    assert r_unknown.json()["error"]["code"] == -32601
+    r_sse = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 8, "method": "ping"},
+        headers={**auth, "Accept": "text/event-stream"},
+    )
+    assert r_sse.status_code == 200
+    assert r_sse.headers["content-type"].startswith("text/event-stream")
+    assert r_sse.text.startswith("event: message")
+    assert '"id": 8' in r_sse.text
+
+    # GET is not a stream endpoint on a stateless server
+    assert client.get("/mcp", headers=auth).status_code == 405
+
+    # Revoked tokens stop working immediately
+    assert client.post(f"/api/tokens/{token_id}/revoke").status_code == 200
+    assert client.post("/mcp", json=init, headers=auth).status_code == 401
+    assert client.post(f"/api/tokens/{token_id}/revoke").status_code == 404
 
 
 def test_cad_binary_sc_detection_and_listing(tmp_path: Path) -> None:

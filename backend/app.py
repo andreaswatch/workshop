@@ -24,6 +24,7 @@ from backend.inventory import (
     list_cad_files,
     query_snapmaker_live,
 )
+from backend.mcp_api import create_mcp_router
 from backend.plugins import create_plugins_router
 from backend.solidcraft import (
     get_solidcraft_info,
@@ -32,6 +33,7 @@ from backend.solidcraft import (
     update_solidcraft_web,
 )
 from backend.terminal import create_terminal_router
+from backend.tokens import TokenStore
 from backend.voice import create_voice_router
 
 mimetypes.add_type("application/wasm", ".wasm")
@@ -46,6 +48,11 @@ class SolidcraftUpdateBody(BaseModel):
     force: bool = False
 
 
+class TokenCreateBody(BaseModel):
+    name: str
+    scopes: list[str] | None = None
+
+
 def create_app(
     data_dir: Path,
     solidcraft_explicit: str | None = None,
@@ -55,6 +62,7 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(title="Workshop Web OS", version="2.0.0")
     hub = BridgeHub()
+    token_store = TokenStore(data_dir)
 
     app.state.data_dir = data_dir
     app.state.repo_root = (repo_root or REPO_ROOT).resolve()
@@ -62,6 +70,7 @@ def create_app(
     app.state.agents_url = agents_url
     app.state.opencode_url = opencode_url
     app.state.bridge_hub = hub
+    app.state.token_store = token_store
 
     def get_data_dir() -> Path:
         return app.state.data_dir
@@ -90,6 +99,30 @@ def create_app(
     app.include_router(create_terminal_router(get_data_dir, get_repo_root))
     app.include_router(create_voice_router(get_data_dir))
     app.include_router(create_cad_proxy_router())
+    app.include_router(create_mcp_router(hub, token_store, data_dir))
+
+    @app.get("/api/sessions")
+    def api_sessions() -> dict:
+        """Connected browser sessions (read-only metadata; control stays loopback-only)."""
+        return {"sessions": hub.list_clients()}
+
+    @app.get("/api/tokens")
+    def api_tokens_list() -> dict:
+        return {"tokens": token_store.list()}
+
+    @app.post("/api/tokens")
+    def api_tokens_create(body: TokenCreateBody) -> dict:
+        try:
+            token, record = token_store.create(body.name, body.scopes)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"token": token, "record": record}
+
+    @app.post("/api/tokens/{token_id}/revoke")
+    def api_tokens_revoke(token_id: str) -> dict:
+        if not token_store.revoke(token_id):
+            raise HTTPException(status_code=404, detail="Token not found or already revoked")
+        return {"ok": True, "id": token_id}
 
     @app.get("/api/config")
     def api_config() -> dict:
@@ -101,6 +134,7 @@ def create_app(
             "agents_url": app.state.agents_url,
             "opencode_url": app.state.opencode_url,
             "data_dir_name": get_data_dir().name,
+            "mcp_path": "/mcp",
             # The OS tree duplicates the data tree when both roots coincide; hide it then.
             "os_available": bool(repo.exists() and get_data_dir().resolve() != repo),
             "os_root_name": repo.name,

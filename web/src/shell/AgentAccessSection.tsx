@@ -1,0 +1,247 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { KeyRound, MonitorSmartphone, RefreshCw, Trash2 } from "lucide-react";
+import { hostApi, type AgentToken, type BrowserSession } from "../sdk/hostApi";
+
+interface AgentAccessSectionProps {
+  mcpPath: string;
+  clientId: string;
+  sessionName: string;
+  onRenameSession: (name: string) => void;
+}
+
+function formatTime(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "never";
+  const date = typeof value === "number" ? new Date(value * 1000) : new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+}
+
+export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
+  mcpPath,
+  clientId,
+  sessionName,
+  onRenameSession,
+}) => {
+  const [tokens, setTokens] = useState<AgentToken[]>([]);
+  const [sessions, setSessions] = useState<BrowserSession[]>([]);
+  const [nameDraft, setNameDraft] = useState(sessionName);
+  const [tokenName, setTokenName] = useState("");
+  const [allowControl, setAllowControl] = useState(true);
+  const [freshToken, setFreshToken] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => setNameDraft(sessionName), [sessionName]);
+
+  const refresh = useCallback(() => {
+    hostApi.tokens
+      .list()
+      .then((res) => setTokens(res.tokens))
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
+    hostApi
+      .sessions()
+      .then((res) => setSessions(res.sessions))
+      .catch(() => setSessions([]));
+  }, []);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const mcpUrl = `${typeof location !== "undefined" ? location.origin : ""}${mcpPath || "/mcp"}`;
+
+  const createToken = async () => {
+    const name = tokenName.trim();
+    if (!name) {
+      setError("Give the token a name (e.g. the agent or model it is for).");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await hostApi.tokens.create(name, allowControl ? ["read", "control"] : ["read"]);
+      setFreshToken(res.token);
+      setTokenName("");
+      refresh();
+    } catch (err: any) {
+      setError(err?.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revokeToken = async (id: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await hostApi.tokens.revoke(id);
+      refresh();
+    } catch (err: any) {
+      setError(err?.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyFreshToken = () => {
+    if (freshToken) navigator.clipboard?.writeText(freshToken).catch(() => {});
+  };
+
+  return (
+    <div className="ws-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <KeyRound size={20} color="var(--accent)" />
+        <h3 style={{ margin: 0 }}>External Agents &amp; MCP Access</h3>
+        <span className="badge badge-id">/mcp</span>
+      </div>
+
+      <div>
+        <strong style={{ display: "block", marginBottom: 6 }}>This device session</strong>
+        <p className="ws-card-sub" style={{ marginTop: 0 }}>
+          The name identifies this browser/device in the MCP tools (<code>ui_list_sessions</code>,{" "}
+          <code>session</code> argument). It persists on this device. Client id: <code>{clientId}</code>
+        </p>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <input
+            className="input"
+            style={{ flex: "1 1 220px" }}
+            placeholder="e.g. workshop-desktop, tablet, office-laptop"
+            value={nameDraft}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") onRenameSession(nameDraft.trim());
+            }}
+          />
+          <button className="btn btn-primary" disabled={nameDraft.trim() === sessionName} onClick={() => onRenameSession(nameDraft.trim())}>
+            Save name
+          </button>
+        </div>
+      </div>
+
+      <div>
+        <strong style={{ display: "block", marginBottom: 6 }}>MCP endpoint</strong>
+        <p className="ws-card-sub" style={{ marginTop: 0 }}>
+          Streamable HTTP (JSON-RPC). Every external agent authenticates with its own bearer token.
+        </p>
+        <pre className="ws-pre">{`URL:    ${mcpUrl}
+Header: Authorization: Bearer <agent token>`}</pre>
+      </div>
+
+      <div>
+        <strong style={{ display: "block", marginBottom: 6 }}>Agent tokens</strong>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <input
+            className="input"
+            style={{ flex: "1 1 220px" }}
+            placeholder="Token name, e.g. chatgpt, gemini, claude, copilot"
+            value={tokenName}
+            onChange={(e) => setTokenName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") createToken();
+            }}
+          />
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+            <input type="checkbox" checked={allowControl} onChange={(e) => setAllowControl(e.target.checked)} />
+            control (drive UI)
+          </label>
+          <button className="btn btn-primary" disabled={busy} onClick={createToken}>
+            Create token
+          </button>
+          <button className="btn" disabled={busy} onClick={refresh} title="Reload tokens and sessions">
+            <RefreshCw size={14} />
+          </button>
+        </div>
+        <p className="ws-card-sub">
+          Without <code>control</code> a token is read-only (list sessions, inspect state, list plugins).
+        </p>
+        {error && <p style={{ color: "var(--red)", margin: "6px 0" }}>{error}</p>}
+        {freshToken && (
+          <div style={{ margin: "8px 0" }}>
+            <p className="ws-card-sub" style={{ marginTop: 0 }}>
+              New token (shown only once &mdash; copy it into the agent now):
+            </p>
+            <pre className="ws-pre" onClick={copyFreshToken} style={{ cursor: "pointer" }} title="Click to copy">
+              {freshToken}
+            </pre>
+            <button className="btn" onClick={() => setFreshToken(null)}>
+              Done
+            </button>
+          </div>
+        )}
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+          {tokens.length === 0 && <div className="ws-card-sub">No tokens yet.</div>}
+          {tokens.map((t) => (
+            <div
+              key={t.id}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 10,
+                padding: "8px 12px",
+                borderRadius: 10,
+                background: "var(--bg-elevated)",
+                border: "1px solid var(--border-subtle)",
+                opacity: t.revoked ? 0.55 : 1,
+              }}
+            >
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <strong>{t.name}</strong>
+                  <span className="badge mono">{t.prefix}…</span>
+                  {t.scopes.map((s) => (
+                    <span key={s} className={`badge ${s === "control" ? "badge-warn" : "badge-info"}`}>
+                      {s}
+                    </span>
+                  ))}
+                  {t.revoked ? (
+                    <span className="badge badge-err">revoked</span>
+                  ) : (
+                    <span className="badge badge-ok">active</span>
+                  )}
+                </div>
+                <div className="ws-card-sub" style={{ marginTop: 4 }}>
+                  Created {formatTime(t.created_at)} · Last used {formatTime(t.last_used_at)}
+                </div>
+              </div>
+              {!t.revoked && (
+                <button className="btn btn-danger" disabled={busy} onClick={() => revokeToken(t.id)} title="Revoke token">
+                  <Trash2 size={14} /> Revoke
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <strong style={{ display: "block", marginBottom: 6 }}>Connected sessions</strong>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {sessions.length === 0 && <div className="ws-card-sub">No browser session connected.</div>}
+          {sessions.map((s) => (
+            <div
+              key={s.client_id}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                padding: "8px 12px",
+                borderRadius: 10,
+                background: "var(--bg-elevated)",
+                border: "1px solid var(--border-subtle)",
+              }}
+            >
+              <MonitorSmartphone size={15} />
+              <strong>{s.name || "(unnamed)"}</strong>
+              {s.client_id === clientId && <span className="badge badge-ok">this device</span>}
+              <span className="badge">{s.device}</span>
+              <span className="ws-card-sub mono">{s.client_id}</span>
+              <span className="ws-card-sub" style={{ marginLeft: "auto" }}>
+                last seen {formatTime(s.last_seen)}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
