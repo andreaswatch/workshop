@@ -10,10 +10,8 @@ import "dockview/dist/styles/dockview.css";
 import {
   ArrowLeftRight,
   Bot,
-  Box,
   Layers,
   PanelLeft,
-  PanelRight,
   Puzzle,
   RefreshCw,
   RotateCcw,
@@ -925,44 +923,104 @@ export const WorkspaceShell: React.FC = () => {
     [renderPluginById]
   );
 
-  const WatermarkPanel: React.FC<IWatermarkPanelProps> = useCallback(
-    () => (
-      <div className="empty-state">
-        <Wrench size={34} color="var(--accent)" />
-        <h3 style={{ margin: 0 }}>No editor tabs open</h3>
-        <p style={{ maxWidth: 420, margin: 0 }}>
-          Pick a project, machine, part, or file from the Workshop Explorer sidebar on the {explorerSide}, or launch an
-          editor tab below.
-        </p>
-        <div className="plugin-toolbar-group" style={{ marginTop: 6 }}>
-          {!explorerVisibleDesktop && (
-            <button className="btn" onClick={() => handleOpenSidebar("explorer")}>
-              {explorerSide === "left" ? <PanelLeft size={14} /> : <PanelRight size={14} />} Show Explorer Sidebar
-            </button>
-          )}
-          <button
-            className="btn btn-primary"
-            onClick={() =>
-              openPlugin("workshop", {
-                panelId: INITIAL_PROJECTS_PANEL_ID,
-                title: "Projects",
-                selection: INITIAL_PROJECTS_SELECTION,
-              })
-            }
-          >
-            <Layers size={14} /> Open Projects
-          </button>
-          <button className="btn" onClick={() => openPlugin("terminal")}>
-            <Terminal size={14} /> Open Terminal
-          </button>
-          <button className="btn" onClick={() => openPlugin("solidcraft")}>
-            <Box size={14} /> Open SolidCraft 3D
-          </button>
+  const WatermarkPanel: React.FC<IWatermarkPanelProps> = useCallback(() => {
+    const antigravityMcpSnippet = JSON.stringify(
+      {
+        mcpServers: {
+          "workshop-ui": {
+            command: "/path/to/workshop/.venv/bin/python",
+            args: ["/path/to/workshop/scripts/workshop_mcp.py"],
+            env: { WORKSHOP_UI_URL: "http://127.0.0.1:8090" },
+          },
+        },
+      },
+      null,
+      2
+    );
+    const opencodeMcpSnippet = JSON.stringify(
+      {
+        mcp: {
+          "workshop-ui": {
+            type: "local",
+            command: ["/path/to/workshop/.venv/bin/python", "/path/to/workshop/scripts/workshop_mcp.py"],
+            environment: { WORKSHOP_UI_URL: "http://127.0.0.1:8090" },
+            enabled: true,
+          },
+        },
+      },
+      null,
+      2
+    );
+    return (
+      <div className="ws-watermark">
+        <div className="ws-watermark-inner">
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Puzzle size={22} color="var(--accent)" />
+            <h3 style={{ margin: 0 }}>Installed Plugins &amp; Agent MCP Control</h3>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {plugins.map((p) => (
+              <div
+                key={p.id}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 10,
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  background: "var(--bg-elevated)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <PluginIcon icon={p.icon} size={15} />
+                    <strong>{p.name}</strong>
+                    <span className="badge badge-id">{p.id}</span>
+                    <span className="badge">{p.kind}</span>
+                  </div>
+                  <div className="ws-card-sub" style={{ marginTop: 4 }}>
+                    {p.description || "Custom workshop plugin"}
+                  </div>
+                  {p.fileExtensions && p.fileExtensions.length > 0 && (
+                    <div className="ws-card-tags" style={{ marginTop: 6 }}>
+                      {p.fileExtensions.map((ext) => (
+                        <span key={ext} className="badge mono">
+                          {ext}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <button className="btn" onClick={() => openPlugin(p.id)}>
+                  Open
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div>
+            <strong style={{ display: "block", marginBottom: 6 }}>Antigravity Sidebar Control (MCP Config)</strong>
+            <p className="ws-card-sub" style={{ marginTop: 0 }}>
+              Add this entry to <code>~/.gemini/config/mcp_config.json</code> on your host so <code>agy --hub</code> can
+              inspect and control every open plugin &amp; SolidCraft live:
+            </p>
+            <pre className="ws-pre">{antigravityMcpSnippet}</pre>
+          </div>
+
+          <div>
+            <strong style={{ display: "block", marginBottom: 6 }}>OpenCode Sidebar Control (MCP Config)</strong>
+            <p className="ws-card-sub" style={{ marginTop: 0 }}>
+              Add this entry to <code>~/.config/opencode/opencode.jsonc</code> so OpenCode gets the same live UI tools:
+            </p>
+            <pre className="ws-pre">{opencodeMcpSnippet}</pre>
+          </div>
         </div>
       </div>
-    ),
-    [explorerSide, explorerVisibleDesktop, handleOpenSidebar, openPlugin]
-  );
+    );
+  }, [plugins, openPlugin]);
 
   const handleDockReady = useCallback((event: DockviewReadyEvent) => {
     const api = event.api;
@@ -1033,108 +1091,6 @@ export const WorkspaceShell: React.FC = () => {
         // waiting
       }
     }, 600);
-  };
-
-  const openPluginsModal = () => {
-    const antigravityMcpSnippet = JSON.stringify(
-      {
-        mcpServers: {
-          "workshop-ui": {
-            command: "/path/to/workshop/.venv/bin/python",
-            args: ["/path/to/workshop/scripts/workshop_mcp.py"],
-            env: { WORKSHOP_UI_URL: "http://127.0.0.1:8090" },
-          },
-        },
-      },
-      null,
-      2
-    );
-    const opencodeMcpSnippet = JSON.stringify(
-      {
-        mcp: {
-          "workshop-ui": {
-            type: "local",
-            command: ["/path/to/workshop/.venv/bin/python", "/path/to/workshop/scripts/workshop_mcp.py"],
-            environment: { WORKSHOP_UI_URL: "http://127.0.0.1:8090" },
-            enabled: true,
-          },
-        },
-      },
-      null,
-      2
-    );
-    setSystemModal({
-      title: "Installed Plugins & Agent MCP Control",
-      body: (
-        <>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {plugins.map((p) => (
-              <div
-                key={p.id}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 10,
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  background: "var(--bg-elevated)",
-                  border: "1px solid var(--border-subtle)",
-                }}
-              >
-                <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <PluginIcon icon={p.icon} size={15} />
-                    <strong>{p.name}</strong>
-                    <span className="badge badge-id">{p.id}</span>
-                    <span className="badge">{p.kind}</span>
-                  </div>
-                  <div className="ws-card-sub" style={{ marginTop: 4 }}>
-                    {p.description || "Custom workshop plugin"}
-                  </div>
-                  {p.fileExtensions && p.fileExtensions.length > 0 && (
-                    <div className="ws-card-tags" style={{ marginTop: 6 }}>
-                      {p.fileExtensions.map((ext) => (
-                        <span key={ext} className="badge mono">
-                          {ext}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <button
-                  className="btn"
-                  onClick={() => {
-                    openPlugin(p.id);
-                    if (isMobile) setMobileShowExplorer(false);
-                    setSystemModal(null);
-                  }}
-                >
-                  Open
-                </button>
-              </div>
-            ))}
-          </div>
-
-          <div style={{ marginTop: 6 }}>
-            <strong style={{ display: "block", marginBottom: 6 }}>Antigravity Sidebar Control (MCP Config)</strong>
-            <p className="ws-card-sub" style={{ marginTop: 0 }}>
-              Add this entry to <code>~/.gemini/config/mcp_config.json</code> on your host so{" "}
-              <code>agy --hub</code> can inspect and control every open plugin &amp; SolidCraft live:
-            </p>
-            <pre className="ws-pre">{antigravityMcpSnippet}</pre>
-          </div>
-
-          <div style={{ marginTop: 10 }}>
-            <strong style={{ display: "block", marginBottom: 6 }}>OpenCode Sidebar Control (MCP Config)</strong>
-            <p className="ws-card-sub" style={{ marginTop: 0 }}>
-              Add this entry to <code>~/.config/opencode/opencode.jsonc</code> so OpenCode gets the same live UI tools:
-            </p>
-            <pre className="ws-pre">{opencodeMcpSnippet}</pre>
-          </div>
-        </>
-      ),
-    });
   };
 
   const activeContextLabel = activePanel
@@ -1218,14 +1174,6 @@ export const WorkspaceShell: React.FC = () => {
               onClick={handleSwapSides}
             >
               <ArrowLeftRight size={17} />
-            </button>
-            <button
-              id="rail-plugins-info"
-              className="ws-rail-btn"
-              title="Plugins & MCP Bridge Setup"
-              onClick={openPluginsModal}
-            >
-              <Puzzle size={18} />
             </button>
             <button
               id="rail-update"
@@ -1314,13 +1262,6 @@ export const WorkspaceShell: React.FC = () => {
                     onClick={toggleTheme}
                   >
                     {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-                  </button>
-                  <button
-                    className="btn btn-ghost btn-icon"
-                    title="Plugins & System"
-                    onClick={openPluginsModal}
-                  >
-                    <Puzzle size={16} />
                   </button>
                 </div>
               </header>
