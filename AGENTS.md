@@ -30,6 +30,10 @@ These directives apply to every AI agent working in this workspace (OpenCode, An
 5. **Use the Live Workshop OS Bridge:** When the task involves the running Web UI or its plugins (SolidCraft 3D CAD, Workshop Navigator, drop-in plugins), drive the live session through the bridge described below instead of only editing files on disk.
 6. **Open CAD Documents in the Viewer, No Loopback Links:** The user reaches the Workshop Web UI remotely, and the text-to-cad viewer runs there as the `text-to-cad` plugin. Never hand out `127.0.0.1` / `localhost` links (e.g. from `cad` run output). After a `cad` run, give the user a clickable chat link that opens the document in the viewer: `[<model name>](#ws-open?plugin=text-to-cad&path=%2F<document-uuid>&title=<model name>)`. The Workshop shell intercepts `#ws-open` links in the agent sidebar, focuses an existing viewer tab for the same document, or opens a new one. The same works through the bridge: `ui.open_plugin` with `plugin_id: "text-to-cad"` and params `{path: "/<document-uuid>", title: "<model name>"}`.
 
+## Operational Notes (all agents)
+
+- **Never restart the services interactively.** `systemctl --user restart workshop-web.service workshop-agents.service` blocks for a long time (stopping `workshop-agents` waits on the agy-hub / opencode subprocess tree, 120+ tasks) and hangs agent tool calls. Always use `scripts/restart_services.sh [web|agents|all]` (detached, fire-and-forget) and then poll `systemctl --user is-active workshop-web.service` and the process uptimes via `ps -eo etime,cmd | rg web_ui` until they are fresh.
+
 ## Workshop Web OS Capabilities (All Agents)
 
 This workspace also runs the **Workshop Web OS**: a FastAPI backend (`scripts/web_ui.py`, default `http://127.0.0.1:8090`) serving a browser shell with a plugin architecture and a live bridge that lets any AI agent inspect and control the running UI. See [docs/plugins.md](./docs/plugins.md) for plugin manifests and the postMessage host SDK.
