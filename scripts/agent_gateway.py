@@ -352,6 +352,7 @@ def is_webui_request(target: str, hd: dict[str, str], webui_port: int) -> bool:
     if (
         path in WEBUI_PATHS
         or path == "/mcp"
+        or path.startswith("/mcp/")
         or path.startswith("/api/")
         or path.startswith("/ui/")
         or path.startswith("/plugins/")
@@ -529,10 +530,11 @@ def make_handler(
         headers = [tuple(l.split(":", 1)) for l in lines[1:] if ":" in l]
         hd = {k.strip().lower(): v.strip() for k, v in headers}
 
-        # /mcp authenticates its clients with bearer tokens inside the Web UI backend,
-        # so it bypasses the gateway's cookie login (and is safe behind an NPM location
-        # with auth_basic off).
-        is_mcp = target.partition("?")[0] == "/mcp"
+        # /mcp (and capability URLs /mcp/<token>) authenticate their clients with bearer
+        # tokens inside the Web UI backend, so they bypass the gateway's cookie login
+        # (and are safe behind an NPM location with auth_basic off).
+        mcp_path = target.partition("?")[0]
+        is_mcp = mcp_path == "/mcp" or mcp_path.startswith("/mcp/")
 
         if not is_mcp:
             if not no_auth and not agent_jobs.has_password(data_dir):

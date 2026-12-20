@@ -59,7 +59,12 @@ class TokenStore:
 
     # -- management --------------------------------------------------------
 
-    def create(self, name: str, scopes: list[str] | None = None) -> tuple[str, dict[str, Any]]:
+    def create(
+        self,
+        name: str,
+        scopes: list[str] | None = None,
+        default_session: str = "",
+    ) -> tuple[str, dict[str, Any]]:
         """Create a token and return ``(plaintext_token, public_record)``."""
         clean_name = (name or "").strip()
         if not clean_name:
@@ -79,6 +84,7 @@ class TokenStore:
             "prefix": f"{TOKEN_PREFIX}_{token_id}",
             "hash": _hash_token(token),
             "scopes": requested,
+            "default_session": (default_session or "").strip(),
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "last_used_at": None,
             "revoked": False,

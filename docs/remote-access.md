@@ -55,13 +55,48 @@ loopback OpenCode server; no second proxy host is required.
   - **Access List:** select your NPM Basic Auth Access List
 - **SSL:**
   - Select your Let's Encrypt certificate, enable **Force SSL**, **HTTP/2 Support**, and **HSTS**
-- **Advanced** (disable response buffering and extend read timeout for long streaming turns):
+- **Advanced** (websocket-safe Connection header, scoped buffering, extended timeouts):
+
+  NPM's generated `proxy_set_header Connection $http_connection` forwards an
+  **empty** Connection header for HTTP/2 clients (h2 has no Connection header),
+  which implies keep-alive to the one-shot agent gateway. Always paste the
+  websocket map instead, and keep `proxy_buffering off` **only** where agent
+  turns stream: with buffering off on every location, completed `/api/*`
+  responses could stall on the shared HTTP/2 connection behind long-poll and
+  SSE streams, leaving browser fetches pending forever (observed as the plugin
+  list never finishing loading on remote laptops).
 
   ```nginx
-  proxy_buffering off;
+  map $http_upgrade $ws_connection_workshop {
+      default upgrade;
+      ''      close;
+  }
+
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection $ws_connection_workshop;
+  proxy_http_version 1.1;
+
   proxy_read_timeout 3600s;
   proxy_send_timeout 3600s;
+
+  # Stream agent turns unbuffered, but buffer normal API responses so each
+  # HTTP/2 response is emitted as one complete write.
+  location / {
+    proxy_buffering off;
+  }
+  location /api/ {
+    proxy_buffering on;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Scheme $scheme;
+    proxy_set_header X-Forwarded-Proto  $scheme;
+    proxy_set_header X-Forwarded-For    $proxy_add_x_forwarded_for;
+    proxy_set_header X-Real-IP          $remote_addr;
+    proxy_pass http://172.18.0.1:4401;
+  }
   ```
+
+  Note: NPM regenerates the vhost file from its database whenever the proxy
+  host is saved, so keep this snippet in the **Advanced** field of the NPM UI.
 
 ## 3. Verification
 

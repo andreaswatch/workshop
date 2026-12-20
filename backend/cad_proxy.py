@@ -35,8 +35,12 @@ _REQUEST_HEADERS = (
     "accept", "accept-language", "content-type", "range", "if-range", "if-none-match", "if-modified-since", "x-cad-viewer",
 )
 _DROPPED_HEADERS = {
+    # Hop-by-hop framing headers plus headers the Web UI backend sets itself:
+    # forwarding "date" made every /api/v1 and /ttc response carry two Date
+    # headers (uvicorn adds its own), which nginx flagged on every request.
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
     "trailer", "transfer-encoding", "upgrade", "content-length", "content-encoding", "set-cookie",
+    "date", "server",
 }
 
 

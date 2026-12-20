@@ -103,6 +103,21 @@ sent as `Authorization: Bearer <token>`, `X-API-Key: <token>`, or - for clients
 that only have username/password fields - HTTP Basic with the token as the
 password (username is ignored).
 
+### Web chats (ChatGPT, Gemini web app) - capability URL
+
+Web chat connectors cannot attach bearer headers. For them the token is part of
+the URL (a revocable capability URL):
+
+```
+https://workshop.moers.webredirect.org/mcp/wsk_<id>_<secret>
+```
+
+Register exactly this URL as a "no authentication" remote MCP connector
+(ChatGPT: Settings -> Apps & Connectors / Developer Mode -> Add MCP server;
+Gemini web: connector/extension settings, where supported). The path carries
+the token, so never paste this URL anywhere public - revoke and re-create the
+token if it leaks. Treat it exactly like a password.
+
 ### Claude Code / Claude Desktop / Cursor (`.mcp.json` / `mcp.json`)
 
 ```json
@@ -165,10 +180,17 @@ Every open Web UI tab registers as a bridge session. In the Home tab's
 in the browser's `localStorage`, so the session keeps its identity per device
 across restarts and reconnects.
 
-MCP tools that target the UI take an optional `session` argument - a session
-name or client id - and default to the most recently active session. Use
-`ui_list_sessions` to discover them. The UI itself lists connected sessions in
-the same Home section.
+MCP tools that target the UI take an optional `session` argument and resolve
+the target in this order:
+
+1. the `session` argument - the session name exactly as the user referred to
+   it in their request (that is what the agent should pass),
+2. the token's **default session** (set when creating the token in the UI; per
+   token, e.g. `chatgpt` -> `office-laptop`),
+3. the most recently active session.
+
+Use `ui_list_sessions` to discover session names; the UI itself lists
+connected sessions in the same Home section.
 
 If no browser session is connected, control tools return a tool error (`isError:
 true`) explaining that a session is required; `ui_list_sessions` and

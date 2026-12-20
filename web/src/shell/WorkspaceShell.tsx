@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   DockviewReact,
   type DockviewApi,
@@ -120,6 +120,38 @@ const FALLBACK_PLUGINS: PluginManifest[] = [
 ];
 
 const INITIAL_PROJECTS_SELECTION: ExplorerSelection = { kind: "section", section: "projects" };
+
+interface PluginRegistryState {
+  plugins: PluginManifest[];
+  loaded: boolean;
+}
+
+/**
+ * Live plugin registry shared with Dockview panel components.
+ *
+ * Dockview captures a panel's component function when the panel is created, so
+ * closures over React state freeze at mount time: the Home tab kept rendering
+ * the hard-coded fallback plugins (3 entries, "loading plugins…") forever even
+ * after /api/plugins resolved with all installed plugins. Panels read the
+ * registry through useSyncExternalStore instead, which re-renders them even
+ * when Dockview never passes fresh props.
+ */
+let pluginRegistryState: PluginRegistryState = { plugins: FALLBACK_PLUGINS, loaded: false };
+const pluginRegistryListeners = new Set<() => void>();
+
+function updatePluginRegistry(next: Partial<PluginRegistryState>): void {
+  pluginRegistryState = { ...pluginRegistryState, ...next };
+  pluginRegistryListeners.forEach((listener) => listener());
+}
+
+function subscribePluginRegistry(listener: () => void): () => void {
+  pluginRegistryListeners.add(listener);
+  return () => pluginRegistryListeners.delete(listener);
+}
+
+function usePluginRegistry(): PluginRegistryState {
+  return useSyncExternalStore(subscribePluginRegistry, () => pluginRegistryState);
+}
 const INITIAL_PROJECTS_PANEL_ID = panelIdForSelection(INITIAL_PROJECTS_SELECTION);
 const HOME_PANEL_ID = "panel-home";
 
@@ -267,6 +299,7 @@ export const WorkspaceShell: React.FC = () => {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [plugins, setPlugins] = useState<PluginManifest[]>(FALLBACK_PLUGINS);
   const [pluginsError, setPluginsError] = useState<string | null>(null);
+  const [pluginsLoaded, setPluginsLoaded] = useState<boolean>(false);
 
   // Symmetric Left & Right Sidebar Dock layout state (Desktop)
   const [sidebarLayout, setSidebarLayout] = useState<SidebarLayoutState>(() => loadSidebarLayout());
@@ -346,8 +379,7 @@ export const WorkspaceShell: React.FC = () => {
     saveSidebarLayout(sidebarLayout);
   }, [sidebarLayout]);
 
-  useEffect(() => {
-    hostApi.fetchConfig().then(setConfig).catch(() => {});
+  const loadPlugins = useCallback(() => {
     hostApi
       .fetchPlugins()
       .then((list) => {
@@ -355,7 +387,9 @@ export const WorkspaceShell: React.FC = () => {
           throw new Error("The plugin registry returned an empty list.");
         }
         setPlugins(list);
+        setPluginsLoaded(true);
         setPluginsError(null);
+        updatePluginRegistry({ plugins: list, loaded: true });
       })
       .catch((err) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -363,6 +397,25 @@ export const WorkspaceShell: React.FC = () => {
         setPluginsError(message);
       });
   }, []);
+
+  useEffect(() => {
+    hostApi.fetchConfig().then(setConfig).catch(() => {});
+    loadPlugins();
+  }, [loadPlugins]);
+
+  // Long-lived tabs keep their plugin list from mount time: refresh it when the
+  // tab regains focus so newly installed drop-in plugins show up without a reload.
+  useEffect(() => {
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") loadPlugins();
+    };
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    window.addEventListener("focus", refreshIfVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+      window.removeEventListener("focus", refreshIfVisible);
+    };
+  }, [loadPlugins]);
 
   const flashSuppressSidebarTransition = useCallback(() => {
     setSuppressSidebarTransition(true);
@@ -924,8 +977,9 @@ export const WorkspaceShell: React.FC = () => {
     };
   }, [draggingSideResizer]);
 
-  // Shared start-page content (Home tab and dock watermark): installed plugins & agent MCP control
-  const renderHomeContent = useCallback(() => {
+  // Shared start-page content (Home tab and dock watermark): installed plugins & agent MCP control.
+  // Takes the live registry as an argument so Dockview's frozen panel closures still re-render.
+  const renderHomeContent = useCallback((registry: PluginRegistryState) => {
     const antigravityMcpSnippet = JSON.stringify(
       {
         mcpServers: {
@@ -955,13 +1009,23 @@ export const WorkspaceShell: React.FC = () => {
     );
     return (
       <div className="ws-watermark-inner">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <Puzzle size={22} color="var(--accent)" />
-          <h3 style={{ margin: 0 }}>Installed Plugins &amp; Agent MCP Control</h3>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Puzzle size={22} color="var(--accent)" />
+            <h3 style={{ margin: 0 }}>Installed Plugins &amp; Agent MCP Control</h3>
+          </div>
+          <button className="btn" onClick={loadPlugins} title="Reload the plugin registry from /api/plugins">
+            <RefreshCw size={14} /> Refresh
+          </button>
+        </div>
+
+        <div className="ws-card-sub">
+          UI build {__APP_BUILD__} ·{" "}
+          {registry.loaded ? `${registry.plugins.length} plugins loaded from /api/plugins` : "loading plugins…"}
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {plugins.map((p) => (
+          {registry.plugins.map((p) => (
             <div
               key={p.id}
               style={{
@@ -981,6 +1045,7 @@ export const WorkspaceShell: React.FC = () => {
                   <strong>{p.name}</strong>
                   <span className="badge badge-id">{p.id}</span>
                   <span className="badge">{p.kind}</span>
+                  {p.source && <span className="badge">{p.source}</span>}
                 </div>
                 <div className="ws-card-sub" style={{ marginTop: 4 }}>
                   {p.description || "Custom workshop plugin"}
@@ -1027,9 +1092,12 @@ export const WorkspaceShell: React.FC = () => {
         />
       </div>
     );
-  }, [plugins, openPlugin, config, bridgeClientId, sessionName, renameSession]);
+  }, [loadPlugins, openPlugin, config, bridgeClientId, sessionName, renameSession]);
 
-  const HomePanel = useCallback(() => <div className="ws-watermark">{renderHomeContent()}</div>, [renderHomeContent]);
+  const HomePanel = useCallback(() => {
+    const registry = usePluginRegistry();
+    return <div className="ws-watermark">{renderHomeContent(registry)}</div>;
+  }, [renderHomeContent]);
 
   // Dockview panel renderer
   const renderPluginById = useCallback(

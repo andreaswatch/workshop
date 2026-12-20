@@ -51,6 +51,7 @@ class SolidcraftUpdateBody(BaseModel):
 class TokenCreateBody(BaseModel):
     name: str
     scopes: list[str] | None = None
+    default_session: str = ""
 
 
 def create_app(
@@ -113,7 +114,7 @@ def create_app(
     @app.post("/api/tokens")
     def api_tokens_create(body: TokenCreateBody) -> dict:
         try:
-            token, record = token_store.create(body.name, body.scopes)
+            token, record = token_store.create(body.name, body.scopes, body.default_session)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"token": token, "record": record}

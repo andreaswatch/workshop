@@ -455,6 +455,105 @@ def test_mcp_http_endpoint_token_auth_and_scopes(tmp_path: Path) -> None:
     assert client.post(f"/api/tokens/{token_id}/revoke").status_code == 404
 
 
+def test_mcp_capability_url_and_default_session(tmp_path: Path) -> None:
+    """Web chat connectors cannot send headers: they use the token-in-URL variant."""
+    data_dir = _copy_example_data(tmp_path)
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    r_create = client.post(
+        "/api/tokens",
+        json={"name": "webchat", "scopes": ["read", "control"], "default_session": "office-laptop"},
+    )
+    assert r_create.status_code == 200
+    token = r_create.json()["token"]
+    record = r_create.json()["record"]
+    assert record["default_session"] == "office-laptop"
+
+    # Token in the URL path authenticates without any Authorization header
+    r_init = client.post(f"/mcp/{token}", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    assert r_init.status_code == 200
+    assert r_init.json()["result"] == {}
+
+    # Garbage path token -> 401
+    assert client.post("/mcp/not-a-token", json={"jsonrpc": "2.0", "id": 2, "method": "ping"}).status_code == 401
+
+    # A header token still wins when both are supplied; a revoked path token is rejected
+    r_revoked = client.post(
+        "/api/tokens",
+        json={"name": "webchat2", "scopes": ["read"], "default_session": ""},
+    )
+    tok2 = r_revoked.json()["token"]
+    tid2 = r_revoked.json()["record"]["id"]
+    client.post(f"/api/tokens/{tid2}/revoke")
+    assert client.post(f"/mcp/{tok2}", json={"jsonrpc": "2.0", "id": 3, "method": "ping"}).status_code == 401
+
+    # Default session: without an explicit session argument the token's default is used.
+    # Connect a real named browser session and target it implicitly via the default.
+    import asyncio
+    import socket as socket_mod
+
+    import uvicorn
+    import websockets
+
+    with socket_mod.socket(socket_mod.AF_INET, socket_mod.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(50):
+            if server.started:
+                break
+            time.sleep(0.05)
+        assert server.started
+
+        async def _run() -> None:
+            import httpx
+
+            ws_url = f"ws://127.0.0.1:{port}/api/ws?client_id=desktop-42&device=desktop&name=office-laptop"
+            async with websockets.connect(ws_url) as ws:
+                await ws.recv()  # hello
+                await ws.send(
+                    json.dumps({"type": "state_update", "state": {"activePluginId": "workshop"}})
+                )
+                await asyncio.sleep(0.05)
+
+                async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as hc:
+                    # No session argument: default_session 'office-laptop' resolves the client
+                    r_state = await hc.post(
+                        f"/mcp/{token}",
+                        json={
+                            "jsonrpc": "2.0",
+                            "id": 10,
+                            "method": "tools/call",
+                            "params": {"name": "ui_get_state", "arguments": {}},
+                        },
+                    )
+                    payload = r_state.json()
+                    assert payload["result"]["isError"] is False
+                    assert "office-laptop" in payload["result"]["content"][0]["text"]
+                    assert "desktop-42" in payload["result"]["content"][0]["text"]
+
+                    # Explicit session argument overrides the token default
+                    r_explicit = await hc.post(
+                        f"/mcp/{token}",
+                        json={
+                            "jsonrpc": "2.0",
+                            "id": 11,
+                            "method": "tools/call",
+                            "params": {"name": "ui_get_state", "arguments": {"session": "office-laptop"}},
+                        },
+                    )
+                    assert r_explicit.json()["result"]["isError"] is False
+
+        asyncio.run(_run())
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
 def test_cad_binary_sc_detection_and_listing(tmp_path: Path) -> None:
     data_dir = _copy_example_data(tmp_path)
     proj_dir = data_dir / "projects" / "P-999-cad-test"

@@ -23,16 +23,19 @@ from backend.tokens import SCOPE_CONTROL, SCOPE_READ, TokenStore
 SUPPORTED_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 SERVER_INFO = {"name": "workshop-ui", "version": "2.0.0"}
 INSTRUCTIONS = (
-    "Controls the user's live Workshop Web OS browser sessions. "
-    "Call ui_list_sessions first to see connected sessions (by name), then target one "
-    "with the session argument. Reading tools need the 'read' scope; tools that change "
-    "the UI need the 'control' scope. A connected browser session is required for "
-    "everything except ui_list_sessions and ui_list_plugins."
+    "Controls the user's live Workshop Web OS browser sessions. The user refers to a "
+    "browser session by its name (for example 'werkstatt-desktop' or 'tablet'): when the "
+    "user names a session in their request, pass exactly that name as the tool's session "
+    "argument. Without a session argument, the token's default session applies, else the "
+    "most recently active session. Call ui_list_sessions to discover session names. "
+    "Reading tools need the 'read' scope; tools that change the UI need the 'control' "
+    "scope. A connected browser session is required for everything except "
+    "ui_list_sessions and ui_list_plugins."
 )
 
 _SESSION_PROP = {
     "type": "string",
-    "description": "Target browser session by name or client_id (default: most recently active session).",
+    "description": "Browser session by its name (or client_id), exactly as the user referred to it; default: the token's default session, else the most recently active session.",
 }
 
 
@@ -203,12 +206,21 @@ def _cors_headers() -> dict[str, str]:
     }
 
 
+def _resolve_session(args: dict[str, Any], record: dict[str, Any]) -> str | None:
+    """Session preference: explicit tool argument > token default > most recent."""
+    explicit = str(args.get("session") or "").strip()
+    if explicit:
+        return explicit
+    return str(record.get("default_session") or "").strip() or None
+
+
 async def _call_tool(
     hub: BridgeHub,
     data_dir: Path,
     name: str,
     args: dict[str, Any],
     scopes: list[str],
+    record: dict[str, Any],
 ) -> dict[str, Any]:
     tool = TOOLS_BY_NAME.get(name)
     if tool is None:
@@ -218,7 +230,7 @@ async def _call_tool(
             f"This token lacks the '{tool['_scope']}' scope required for '{name}'.",
             is_error=True,
         )
-    session = str(args.get("session") or "") or None
+    session = _resolve_session(args, record)
     try:
         if name == "ui_list_sessions":
             return _tool_result({"sessions": hub.list_clients()})
@@ -281,9 +293,10 @@ async def _handle_message(
     msg: Any,
     hub: BridgeHub,
     data_dir: Path,
-    scopes: list[str],
-    token_name: str,
+    record: dict[str, Any],
 ) -> dict[str, Any] | None:
+    scopes = list(record.get("scopes") or [])
+    token_name = str(record.get("name") or "")
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or "method" not in msg:
         return _rpc_err(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid Request")
     req_id = msg.get("id")
@@ -319,7 +332,7 @@ async def _handle_message(
         args = params.get("arguments") or {}
         if not isinstance(args, dict):
             return _rpc_err(req_id, -32602, "arguments must be an object")
-        result = await _call_tool(hub, data_dir, name, args, scopes)
+        result = await _call_tool(hub, data_dir, name, args, scopes, record)
         return None if is_notification else _rpc_ok(req_id, result)
 
     if is_notification:
@@ -330,13 +343,9 @@ async def _handle_message(
 def create_mcp_router(hub: BridgeHub, token_store: TokenStore, data_dir: Path) -> APIRouter:
     router = APIRouter(tags=["mcp"])
 
-    @router.options("/mcp")
-    async def mcp_options() -> Response:
-        return Response(status_code=204, headers=_cors_headers())
-
-    @router.post("/mcp")
-    async def mcp_post(request: Request) -> Response:
-        token = _bearer_token(request)
+    async def _serve_mcp(request: Request, path_token: str = "") -> Response:
+        header_token = _bearer_token(request)
+        token = header_token or path_token
         record = token_store.verify(token)
         if record is None:
             return JSONResponse(
@@ -358,7 +367,7 @@ def create_mcp_router(hub: BridgeHub, token_store: TokenStore, data_dir: Path) -
                 content=_rpc_err(None, -32600, "Batch requests are not supported"),
                 headers=_cors_headers(),
             )
-        response = await _handle_message(msg, hub, data_dir, list(record.get("scopes") or []), str(record.get("name")))
+        response = await _handle_message(msg, hub, data_dir, record)
         if response is None:
             return Response(status_code=202, headers=_cors_headers())
         accept = request.headers.get("accept", "")
@@ -372,7 +381,22 @@ def create_mcp_router(hub: BridgeHub, token_store: TokenStore, data_dir: Path) -
             )
         return JSONResponse(content=response, headers={"Cache-Control": "no-store", **_cors_headers()})
 
+    @router.options("/mcp")
+    @router.options("/mcp/{path_token}")
+    async def mcp_options() -> Response:
+        return Response(status_code=204, headers=_cors_headers())
+
+    @router.post("/mcp")
+    async def mcp_post(request: Request) -> Response:
+        return await _serve_mcp(request)
+
+    @router.post("/mcp/{path_token}")
+    async def mcp_post_token(request: Request, path_token: str) -> Response:
+        """Capability-URL variant for clients that cannot send headers (web chat connectors)."""
+        return await _serve_mcp(request, path_token=path_token)
+
     @router.get("/mcp")
+    @router.get("/mcp/{path_token}")
     async def mcp_get() -> Response:
         return Response(
             status_code=405,
@@ -382,6 +406,7 @@ def create_mcp_router(hub: BridgeHub, token_store: TokenStore, data_dir: Path) -
         )
 
     @router.delete("/mcp")
+    @router.delete("/mcp/{path_token}")
     async def mcp_delete() -> Response:
         return Response(status_code=405, headers={"Allow": "POST, OPTIONS"})
 

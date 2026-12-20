@@ -25,6 +25,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
   const [sessions, setSessions] = useState<BrowserSession[]>([]);
   const [nameDraft, setNameDraft] = useState(sessionName);
   const [tokenName, setTokenName] = useState("");
+  const [defaultSession, setDefaultSession] = useState("");
   const [allowControl, setAllowControl] = useState(true);
   const [freshToken, setFreshToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,7 +59,11 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
     setBusy(true);
     setError(null);
     try {
-      const res = await hostApi.tokens.create(name, allowControl ? ["read", "control"] : ["read"]);
+      const res = await hostApi.tokens.create(
+        name,
+        allowControl ? ["read", "control"] : ["read"],
+        defaultSession.trim()
+      );
       setFreshToken(res.token);
       setTokenName("");
       refresh();
@@ -139,6 +144,14 @@ Header: Authorization: Bearer <agent token>`}</pre>
               if (e.key === "Enter") createToken();
             }}
           />
+          <input
+            className="input"
+            style={{ flex: "1 1 220px" }}
+            placeholder="Default session name (optional, e.g. workshop-desktop)"
+            value={defaultSession}
+            onChange={(e) => setDefaultSession(e.target.value)}
+            title="Tools without an explicit session argument target this named browser session"
+          />
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
             <input type="checkbox" checked={allowControl} onChange={(e) => setAllowControl(e.target.checked)} />
             control (drive UI)
@@ -151,7 +164,8 @@ Header: Authorization: Bearer <agent token>`}</pre>
           </button>
         </div>
         <p className="ws-card-sub">
-          Without <code>control</code> a token is read-only (list sessions, inspect state, list plugins).
+          Without <code>control</code> a token is read-only (list sessions, inspect state, list plugins). The
+          default session is used when an agent does not name a session explicitly.
         </p>
         {error && <p style={{ color: "var(--red)", margin: "6px 0" }}>{error}</p>}
         {freshToken && (
@@ -188,6 +202,11 @@ Header: Authorization: Bearer <agent token>`}</pre>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <strong>{t.name}</strong>
                   <span className="badge mono">{t.prefix}…</span>
+                  {t.default_session && (
+                    <span className="badge" title="Default session for tools without an explicit session">
+                      → {t.default_session}
+                    </span>
+                  )}
                   {t.scopes.map((s) => (
                     <span key={s} className={`badge ${s === "control" ? "badge-warn" : "badge-info"}`}>
                       {s}
