@@ -29,6 +29,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
   const [defaultSession, setDefaultSession] = useState("");
   const [allowControl, setAllowControl] = useState(true);
   const [freshToken, setFreshToken] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -94,9 +95,17 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
     }
   };
 
-  const copyFreshToken = () => {
-    if (freshToken) navigator.clipboard?.writeText(freshToken).catch(() => {});
+  const copyText = (label: string, text: string) => {
+    navigator.clipboard?.writeText(text).then(
+      () => {
+        setCopied(label);
+        window.setTimeout(() => setCopied(null), 2000);
+      },
+      () => setError("Clipboard not available in this browser context.")
+    );
   };
+
+  const freshTokenUrl = freshToken ? `${location.origin}${mcpPath || "/mcp"}/${freshToken}` : "";
 
   return (
     <div className="ws-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
@@ -180,12 +189,28 @@ Header: Authorization: Bearer <agent token>`}</pre>
             <p className="ws-card-sub" style={{ marginTop: 0 }}>
               New token (shown only once &mdash; copy it into the agent now):
             </p>
-            <pre className="ws-pre" onClick={copyFreshToken} style={{ cursor: "pointer" }} title="Click to copy">
+            <pre className="ws-pre" onClick={() => copyText("token", freshToken)} style={{ cursor: "pointer" }} title="Click to copy the token">
               {freshToken}
             </pre>
-            <button className="btn" onClick={() => setFreshToken(null)}>
-              Done
-            </button>
+            <pre className="ws-pre" onClick={() => copyText("url", freshTokenUrl)} style={{ cursor: "pointer" }} title="Click to copy the MCP URL">
+              {freshTokenUrl}
+            </pre>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <button className="btn btn-primary" onClick={() => copyText("url", freshTokenUrl)}>
+                Copy MCP URL
+              </button>
+              <button className="btn" onClick={() => copyText("token", freshToken)}>
+                Copy token
+              </button>
+              <button className="btn" onClick={() => setFreshToken(null)}>
+                Done
+              </button>
+              {copied && (
+                <span className="ws-card-sub" style={{ color: "var(--green, #4ade80)" }}>
+                  Copied {copied === "url" ? "MCP URL" : "token"} to clipboard
+                </span>
+              )}
+            </div>
           </div>
         )}
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
