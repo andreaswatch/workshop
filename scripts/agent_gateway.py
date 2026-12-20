@@ -353,6 +353,7 @@ def is_webui_request(target: str, hd: dict[str, str], webui_port: int) -> bool:
         path in WEBUI_PATHS
         or path == "/mcp"
         or path.startswith("/mcp/")
+        or path.startswith("/.well-known/oauth-")
         or path.startswith("/api/")
         or path.startswith("/ui/")
         or path.startswith("/plugins/")
@@ -530,11 +531,17 @@ def make_handler(
         headers = [tuple(l.split(":", 1)) for l in lines[1:] if ":" in l]
         hd = {k.strip().lower(): v.strip() for k, v in headers}
 
-        # /mcp (and capability URLs /mcp/<token>) authenticate their clients with bearer
-        # tokens inside the Web UI backend, so they bypass the gateway's cookie login
-        # (and are safe behind an NPM location with auth_basic off).
+        # /mcp (incl. capability URLs and the OAuth endpoints /mcp/.well-known,
+        # /mcp/register, /mcp/authorize, /mcp/token) authenticates its clients
+        # itself - bearer tokens inside the Web UI backend - so it bypasses the
+        # gateway's cookie login (and is safe behind an NPM location with
+        # auth_basic off). Origin-level OAuth discovery paths are equally open.
         mcp_path = target.partition("?")[0]
-        is_mcp = mcp_path == "/mcp" or mcp_path.startswith("/mcp/")
+        is_mcp = (
+            mcp_path == "/mcp"
+            or mcp_path.startswith("/mcp/")
+            or mcp_path.startswith("/.well-known/oauth-")
+        )
 
         if not is_mcp:
             if not no_auth and not agent_jobs.has_password(data_dir):
@@ -609,9 +616,16 @@ def make_handler(
             if kl in ("host", "origin", "connection", "keep-alive", "proxy-connection"):
                 continue
             out.append(f"{k.strip()}: {v.strip()}")
-        out.append(f"Host: localhost:{upstream_port}")
-        if "origin" in hd:
-            out.append(f"Origin: http://localhost:{upstream_port}")
+        if to_webui:
+            # Preserve the public Host (and Origin) so the Web UI builds correct
+            # absolute URLs (OAuth discovery metadata, consent redirects).
+            out.append(f"Host: {hd.get('host', f'localhost:{upstream_port}')}")
+            if "origin" in hd:
+                out.append(f"Origin: {hd['origin']}")
+        else:
+            out.append(f"Host: localhost:{upstream_port}")
+            if "origin" in hd:
+                out.append(f"Origin: http://localhost:{upstream_port}")
         out.append("Connection: " + ("Upgrade" if upgrade else "close"))
         uw.write(("\r\n".join(out) + "\r\n\r\n").encode("latin-1"))
         await uw.drain()

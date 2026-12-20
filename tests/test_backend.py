@@ -554,6 +554,145 @@ def test_mcp_capability_url_and_default_session(tmp_path: Path) -> None:
         thread.join(timeout=5)
 
 
+def test_mcp_oauth_flow_for_gemini_custom_apps(tmp_path: Path) -> None:
+    """Google's Connected Apps requirements: discovery inside the resource path,
+    dynamic client registration, PKCE S256 authorization code flow; the issued
+    access token is a normal Workshop agent token usable on /mcp."""
+    import base64
+    import hashlib
+    import re
+    import secrets as secrets_mod
+    import sys
+
+    scripts_dir = REPO_ROOT / "scripts"
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    import agent_jobs
+
+    data_dir = _copy_example_data(tmp_path)
+    agent_jobs.set_password(data_dir, "test-agent-pw")
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app, base_url="https://workshop.example.test")
+
+    # 1. Discovery at the path Gemini actually probes for a /mcp resource URL
+    r_disc = client.get("/mcp/.well-known/oauth-authorization-server")
+    assert r_disc.status_code == 200
+    meta = r_disc.json()
+    assert meta["authorization_endpoint"].endswith("/mcp/authorize")
+    assert meta["token_endpoint"].endswith("/mcp/token")
+    assert meta["registration_endpoint"].endswith("/mcp/register")
+    assert "code" in meta["response_types_supported"]
+    assert "S256" in meta["code_challenge_methods_supported"]
+    assert meta["issuer"].startswith("https://workshop.example.test")
+    # Second probe variant (openid-configuration) answers too
+    assert client.get("/mcp/.well-known/openid-configuration").status_code == 200
+
+    # 2. Dynamic client registration (Gemini does this automatically)
+    redirect_uri = "https://oauth-redirect.googleusercontent.com/r/workshop-test"
+    r_reg = client.post(
+        "/mcp/register",
+        json={"client_name": "Gemini Test", "redirect_uris": [redirect_uri]},
+    )
+    assert r_reg.status_code == 200
+    client_id = r_reg.json()["client_id"]
+
+    # 3. Consent page renders for a valid authorize request (PKCE S256)
+    verifier = secrets_mod.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    auth_params = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": "xyz-state",
+        "scope": "read control",
+    }
+    r_page = client.get("/mcp/authorize", params=auth_params)
+    assert r_page.status_code == 200
+    assert "Gemini Test" in r_page.text
+    # Unregistered redirect_uri is rejected
+    bad_params = {**auth_params, "redirect_uri": "https://evil.example/cb"}
+    assert client.get("/mcp/authorize", params=bad_params).status_code == 400
+
+    # 4. Wrong agent password keeps the consent page open with an error
+    r_wrong = client.post("/mcp/authorize", data={**auth_params, "password": "nope"})
+    assert r_wrong.status_code == 401
+
+    # 5. Correct password -> 302 back to Gemini's redirect URI with code + state
+    r_ok = client.post("/mcp/authorize", data={**auth_params, "password": "test-agent-pw"}, follow_redirects=False)
+    assert r_ok.status_code == 302
+    location = r_ok.headers["location"]
+    assert location.startswith(redirect_uri)
+    assert "code=" in location and "state=xyz-state" in location
+    code = re.search(r"code=([^&]+)", location).group(1)
+
+    # 6. Token exchange with the PKCE verifier -> a real agent token
+    r_tok = client.post(
+        "/mcp/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "client_id": client_id,
+            "code_verifier": verifier,
+        },
+    )
+    assert r_tok.status_code == 200
+    body = r_tok.json()
+    access_token = body["access_token"]
+    assert access_token.startswith("wsk_")
+    assert body["token_type"] == "Bearer"
+    assert body["scope"] == "read control"
+
+    # The token works like any other on /mcp
+    auth = {"Authorization": f"Bearer {access_token}"}
+    r_tools = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=auth)
+    names = {t["name"] for t in r_tools.json()["result"]["tools"]}
+    assert "solidcraft_call" in names
+    r_sess = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "ui_list_sessions", "arguments": {}}},
+        headers=auth,
+    )
+    assert r_sess.json()["result"]["isError"] is False
+
+    # Authorization codes are single-use; a wrong verifier never succeeds
+    r_reuse = client.post(
+        "/mcp/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "client_id": client_id,
+            "code_verifier": verifier,
+        },
+    )
+    assert r_reuse.status_code == 400 and r_reuse.json()["error"] == "invalid_grant"
+
+    verifier2 = secrets_mod.token_urlsafe(48)
+    challenge2 = base64.urlsafe_b64encode(hashlib.sha256(verifier2.encode()).digest()).rstrip(b"=").decode()
+    r_page2 = client.get("/mcp/authorize", params={**auth_params, "code_challenge": challenge2})
+    assert r_page2.status_code == 200
+    r_ok2 = client.post("/mcp/authorize", data={**auth_params, "code_challenge": challenge2, "password": "test-agent-pw"}, follow_redirects=False)
+    code2 = re.search(r"code=([^&]+)", r_ok2.headers["location"]).group(1)
+    r_bad_verifier = client.post(
+        "/mcp/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code2,
+            "redirect_uri": redirect_uri,
+            "client_id": client_id,
+            "code_verifier": "wrong-verifier",
+        },
+    )
+    assert r_bad_verifier.status_code == 400 and r_bad_verifier.json()["error"] == "invalid_grant"
+
+    # The OAuth-issued token shows up in the token list (revocable like any other)
+    tokens = client.get("/api/tokens").json()["tokens"]
+    assert any(t["name"] == "Gemini Test" for t in tokens)
+
+
 def test_cad_binary_sc_detection_and_listing(tmp_path: Path) -> None:
     data_dir = _copy_example_data(tmp_path)
     proj_dir = data_dir / "projects" / "P-999-cad-test"

@@ -103,20 +103,42 @@ sent as `Authorization: Bearer <token>`, `X-API-Key: <token>`, or - for clients
 that only have username/password fields - HTTP Basic with the token as the
 password (username is ignored).
 
-### Web chats (ChatGPT, Gemini web app) - capability URL
+### Web chats
 
-Web chat connectors cannot attach bearer headers. For them the token is part of
-the URL (a revocable capability URL):
+Two kinds of web chat products exist:
 
-```
-https://workshop.moers.webredirect.org/mcp/wsk_<id>_<secret>
-```
+1. **Header-less connectors (capability URL):** the token is part of the URL
+   (a revocable capability URL). Works for products that accept "no
+   authentication" remote MCP servers:
 
-Register exactly this URL as a "no authentication" remote MCP connector
-(ChatGPT: Settings -> Apps & Connectors / Developer Mode -> Add MCP server;
-Gemini web: connector/extension settings, where supported). The path carries
-the token, so never paste this URL anywhere public - revoke and re-create the
-token if it leaks. Treat it exactly like a password.
+   ```
+   https://workshop.moers.webredirect.org/mcp/wsk_<id>_<secret>
+   ```
+
+   Treat this URL like a password; revoke and re-create the token if it leaks.
+
+2. **OAuth connectors (Gemini custom apps):** Google's Gemini app connects
+   third-party MCP servers as **Custom Apps** (Settings -> Connected Apps ->
+   Add a custom app, in the Gemini web app at gemini.google.com - also in a
+   mobile browser; the native app can only use them afterwards). The server
+   must support OAuth 2.1 with Dynamic Client Registration, so:
+
+   - paste the **plain** URL `https://workshop.moers.webredirect.org/mcp`
+     (no token in the URL - Gemini runs the OAuth flow),
+   - Gemini fetches `/mcp/.well-known/oauth-authorization-server`,
+     registers itself at `/mcp/register`, and opens `/mcp/authorize`,
+   - approve the consent page with your **Workshop agent password** - the
+     issued access token is a normal agent token (appears in the UI token
+     list, revocable like any other),
+   - in a chat type `@` and pick the app; name a session in your request
+     (e.g. "open index.yaml in session workshop-desktop").
+
+   Requirements per Google: personal Google Account, 18+, English, History
+   on, currently US-only rollout - if "Add a custom app" is missing under
+   Settings -> Connected Apps, the account does not have the feature yet.
+
+   Gemini Developer Mode (gemini.google.com/devmode) can debug and validate
+   the custom app connection.
 
 ### Claude Code / Claude Desktop / Cursor (`.mcp.json` / `mcp.json`)
 

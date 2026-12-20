@@ -25,6 +25,7 @@ from backend.inventory import (
     query_snapmaker_live,
 )
 from backend.mcp_api import create_mcp_router
+from backend.oauth_api import create_oauth_router
 from backend.plugins import create_plugins_router
 from backend.solidcraft import (
     get_solidcraft_info,
@@ -100,8 +101,8 @@ def create_app(
     app.include_router(create_terminal_router(get_data_dir, get_repo_root))
     app.include_router(create_voice_router(get_data_dir))
     app.include_router(create_cad_proxy_router())
+    app.include_router(create_oauth_router(token_store, data_dir))
     app.include_router(create_mcp_router(hub, token_store, data_dir))
-
     @app.get("/api/sessions")
     def api_sessions() -> dict:
         """Connected browser sessions (read-only metadata; control stays loopback-only)."""
