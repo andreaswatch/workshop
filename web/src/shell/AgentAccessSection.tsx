@@ -23,6 +23,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
 }) => {
   const [tokens, setTokens] = useState<AgentToken[]>([]);
   const [sessions, setSessions] = useState<BrowserSession[]>([]);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(sessionName);
   const [tokenName, setTokenName] = useState("");
   const [defaultSession, setDefaultSession] = useState("");
@@ -40,8 +41,14 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
       .catch((err) => setError(err instanceof Error ? err.message : String(err)));
     hostApi
       .sessions()
-      .then((res) => setSessions(res.sessions))
-      .catch(() => setSessions([]));
+      .then((res) => {
+        setSessions(res.sessions);
+        setSessionsError(null);
+      })
+      .catch((err) => {
+        setSessions([]);
+        setSessionsError(err instanceof Error ? err.message : String(err));
+      });
   }, []);
 
   useEffect(() => {
@@ -234,8 +241,27 @@ Header: Authorization: Bearer <agent token>`}</pre>
 
       <div>
         <strong style={{ display: "block", marginBottom: 6 }}>Connected sessions</strong>
+        {sessionsError && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "8px 12px",
+              borderRadius: 10,
+              marginBottom: 8,
+              background: "var(--amber-soft)",
+              border: "1px solid var(--amber)",
+              color: "var(--text-secondary)",
+              fontSize: 12,
+            }}
+          >
+            <MonitorSmartphone size={14} color="var(--amber)" />
+            <span>Session list unavailable: {sessionsError}</span>
+          </div>
+        )}
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {sessions.length === 0 && <div className="ws-card-sub">No browser session connected.</div>}
+          {sessions.length === 0 && !sessionsError && <div className="ws-card-sub">No browser session connected.</div>}
           {sessions.map((s) => (
             <div
               key={s.client_id}

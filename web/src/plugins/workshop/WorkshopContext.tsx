@@ -43,6 +43,8 @@ interface WorkshopContextValue {
   gitStatus: GitStatusResult | null;
   loading: boolean;
   error: string | null;
+  /** Non-fatal subsystem load failures (OS tree, git status, config) with details. */
+  warnings: string[];
   treeMode: TreeMode;
   setTreeMode: (mode: TreeMode) => void;
   query: string;
@@ -124,6 +126,7 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
   const [gitStatus, setGitStatus] = useState<GitStatusResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
 
   const [treeMode, setTreeMode] = useState<TreeMode>("workshop");
   const [query, setQuery] = useState("");
@@ -192,21 +195,34 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
 
   const loadAll = useCallback(async () => {
     setError(null);
+    const subsystemWarnings: string[] = [];
+    // Non-critical subsystems load best-effort: a failure is recorded and
+    // surfaced as a warning instead of silently vanishing from the UI.
+    const softLoad = async <T,>(label: string, run: () => Promise<T>): Promise<T | null> => {
+      try {
+        return await run();
+      } catch (err: any) {
+        subsystemWarnings.push(`${label}: ${err?.message || String(err)}`);
+        return null;
+      }
+    };
     try {
       const [inv, tree, ost, gs, cfg] = await Promise.all([
         hostApi.fetchInventory(),
         hostApi.fs.tree("", 7),
-        hostApi.fs.tree("@os", 7).catch(() => null),
-        hostApi.fs.gitStatus().catch(() => null),
-        hostApi.fetchConfig().catch(() => null),
+        softLoad("Workshop OS file tree", () => hostApi.fs.tree("@os", 7)),
+        softLoad("Git status", () => hostApi.fs.gitStatus()),
+        softLoad("Backend config", () => hostApi.fetchConfig()),
       ]);
       setInventory(inv);
       setFsTree(tree);
       setOsTree(ost);
       if (cfg) setOsAvailable(cfg.os_available !== false);
       if (gs) setGitStatus(gs);
+      setWarnings(subsystemWarnings);
     } catch (err: any) {
       setError(err?.message || "Failed to load workshop data");
+      setWarnings(subsystemWarnings);
     } finally {
       setLoading(false);
     }
@@ -666,6 +682,7 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
       gitStatus,
       loading,
       error,
+      warnings,
       treeMode,
       setTreeMode,
       query,
@@ -701,6 +718,7 @@ export const WorkshopProvider: React.FC<WorkshopProviderProps> = ({
       gitStatus,
       loading,
       error,
+      warnings,
       treeMode,
       query,
       expandedKeys,

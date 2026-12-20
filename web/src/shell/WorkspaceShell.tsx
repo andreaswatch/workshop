@@ -85,58 +85,25 @@ const BUILTIN_COMPONENTS: Record<string, React.FC<PluginProps>> = {
   solidcraft: SolidCraftPlugin,
 };
 
-const FALLBACK_PLUGINS: PluginManifest[] = [
-  {
-    id: "workshop",
-    name: "Workshop Editor",
-    shortName: "Workshop",
-    icon: "wrench",
-    kind: "builtin",
-    singleton: false,
-    order: 10,
-    fileExtensions: [".yaml", ".yml", ".md", ".json", ".txt", ".py", ".ts", ".js"],
-  },
-  {
-    id: "terminal",
-    name: "Terminal",
-    shortName: "Terminal",
-    icon: "terminal",
-    kind: "builtin",
-    singleton: true,
-    order: 20,
-    fileExtensions: [],
-  },
-  {
-    id: "solidcraft",
-    name: "SolidCraft 3D",
-    shortName: "3D CAD",
-    icon: "box",
-    kind: "builtin",
-    singleton: true,
-    coopIsolated: true,
-    order: 30,
-    fileExtensions: [".sc", ".sc.json", ".step", ".stp", ".igs", ".iges", ".stl", ".glb", ".gltf", ".3mf", ".obj"],
-  },
-];
-
 const INITIAL_PROJECTS_SELECTION: ExplorerSelection = { kind: "section", section: "projects" };
 
 interface PluginRegistryState {
   plugins: PluginManifest[];
   loaded: boolean;
+  error: string | null;
 }
 
 /**
  * Live plugin registry shared with Dockview panel components.
  *
  * Dockview captures a panel's component function when the panel is created, so
- * closures over React state freeze at mount time: the Home tab kept rendering
- * the hard-coded fallback plugins (3 entries, "loading plugins…") forever even
- * after /api/plugins resolved with all installed plugins. Panels read the
- * registry through useSyncExternalStore instead, which re-renders them even
- * when Dockview never passes fresh props.
+ * closures over React state freeze at mount time. Panels therefore read the
+ * registry through useSyncExternalStore, which re-renders them even when
+ * Dockview never passes fresh props. There is no hard-coded fallback list:
+ * until /api/plugins answers the UI shows a loading state, and on failure an
+ * error state with details and a retry.
  */
-let pluginRegistryState: PluginRegistryState = { plugins: FALLBACK_PLUGINS, loaded: false };
+let pluginRegistryState: PluginRegistryState = { plugins: [], loaded: false, error: null };
 const pluginRegistryListeners = new Set<() => void>();
 
 function updatePluginRegistry(next: Partial<PluginRegistryState>): void {
@@ -152,6 +119,29 @@ function subscribePluginRegistry(listener: () => void): () => void {
 function usePluginRegistry(): PluginRegistryState {
   return useSyncExternalStore(subscribePluginRegistry, () => pluginRegistryState);
 }
+
+/** Shown when a panel is opened for a plugin that the registry does not know. */
+const PluginUnavailablePanel: React.FC<{ pluginId: string }> = ({ pluginId }) => {
+  const registry = usePluginRegistry();
+  return (
+    <div className="ws-watermark">
+      <div className="ws-watermark-inner">
+        <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--red)" }}>
+          <AlertTriangle size={16} />
+          <strong>Plugin &quot;{pluginId}&quot; is not available</strong>
+        </div>
+        <div className="ws-card-sub">
+          {registry.error
+            ? `The plugin registry could not be loaded: ${registry.error}`
+            : registry.loaded
+              ? "It is not installed or its manifest is invalid — check plugins/ and data/plugins/ (invalid manifests are skipped silently by the backend)."
+              : "The plugin registry is still loading; retry in a moment."}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const INITIAL_PROJECTS_PANEL_ID = panelIdForSelection(INITIAL_PROJECTS_SELECTION);
 const HOME_PANEL_ID = "panel-home";
 
@@ -297,9 +287,8 @@ export const WorkspaceShell: React.FC = () => {
     setThemeState(next);
   }, [theme]);
   const [config, setConfig] = useState<AppConfig | null>(null);
-  const [plugins, setPlugins] = useState<PluginManifest[]>(FALLBACK_PLUGINS);
-  const [pluginsError, setPluginsError] = useState<string | null>(null);
-  const [pluginsLoaded, setPluginsLoaded] = useState<boolean>(false);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [plugins, setPlugins] = useState<PluginManifest[]>([]);
 
   // Symmetric Left & Right Sidebar Dock layout state (Desktop)
   const [sidebarLayout, setSidebarLayout] = useState<SidebarLayoutState>(() => loadSidebarLayout());
@@ -387,19 +376,27 @@ export const WorkspaceShell: React.FC = () => {
           throw new Error("The plugin registry returned an empty list.");
         }
         setPlugins(list);
-        setPluginsLoaded(true);
-        setPluginsError(null);
-        updatePluginRegistry({ plugins: list, loaded: true });
+        updatePluginRegistry({ plugins: list, loaded: true, error: null });
       })
       .catch((err) => {
         const message = err instanceof Error ? err.message : String(err);
         console.error(`[Workshop] Failed to load plugins from /api/plugins: ${message}`);
-        setPluginsError(message);
+        updatePluginRegistry({ error: message });
       });
   }, []);
 
   useEffect(() => {
-    hostApi.fetchConfig().then(setConfig).catch(() => {});
+    hostApi
+      .fetchConfig()
+      .then((cfg) => {
+        setConfig(cfg);
+        setConfigError(null);
+      })
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[Workshop] Failed to load backend config from /api/config: ${message}`);
+        setConfigError(message);
+      });
     loadPlugins();
   }, [loadPlugins]);
 
@@ -1021,8 +1018,93 @@ export const WorkspaceShell: React.FC = () => {
 
         <div className="ws-card-sub">
           UI build {__APP_BUILD__} ·{" "}
-          {registry.loaded ? `${registry.plugins.length} plugins loaded from /api/plugins` : "loading plugins…"}
+          {registry.loaded
+            ? `${registry.plugins.length} plugins loaded from /api/plugins`
+            : registry.error
+              ? "plugin registry unavailable"
+              : "loading plugins…"}
         </div>
+
+        {registry.error && (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+              padding: "12px 14px",
+              borderRadius: 10,
+              background: "var(--red-soft)",
+              border: "1px solid var(--red)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--red)" }}>
+              <AlertTriangle size={16} />
+              <strong>Failed to load the plugin registry</strong>
+            </div>
+            <div className="ws-card-sub">
+              The plugin list from <code>/api/plugins</code> could not be loaded:
+            </div>
+            <pre className="ws-pre" style={{ margin: 0 }}>{registry.error}</pre>
+            <div className="ws-card-sub">How to proceed:</div>
+            <ol className="ws-card-sub" style={{ margin: 0, paddingLeft: 20 }}>
+              <li>
+                Check the backend: <code>systemctl --user status workshop-web.service</code>
+              </li>
+              <li>
+                Check the logs: <code>journalctl --user -u workshop-web.service -n 100</code>
+              </li>
+              <li>
+                Open <code>/api/plugins</code> directly to inspect the raw response.
+              </li>
+              <li>
+                Validate <code>manifest.json</code> files in <code>plugins/</code> and <code>data/plugins/</code> -
+                invalid manifests are skipped silently by the backend.
+              </li>
+            </ol>
+            <button className="btn" onClick={loadPlugins} style={{ alignSelf: "flex-start" }}>
+              <RefreshCw size={14} /> Retry loading plugins
+            </button>
+          </div>
+        )}
+
+        {!registry.loaded && !registry.error && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "12px 14px",
+              borderRadius: 10,
+              background: "var(--bg-elevated)",
+              border: "1px solid var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <RefreshCw size={15} className="ws-spin" />
+            <span>Loading plugins from /api/plugins…</span>
+          </div>
+        )}
+
+        {configError && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "10px 14px",
+              borderRadius: 10,
+              background: "var(--amber-soft)",
+              border: "1px solid var(--amber)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <AlertTriangle size={15} color="var(--amber)" />
+            <span>
+              Backend config unavailable (<code>/api/config</code>): {configError} — agent control below uses default
+              values.
+            </span>
+          </div>
+        )}
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {registry.plugins.map((p) => (
@@ -1105,7 +1187,10 @@ export const WorkspaceShell: React.FC = () => {
       if (pluginId === "home") {
         return <HomePanel />;
       }
-      const plugin = pluginsRef.current.find((p) => p.id === pluginId) || FALLBACK_PLUGINS[0];
+      const plugin = pluginsRef.current.find((p) => p.id === pluginId);
+      if (!plugin) {
+        return <PluginUnavailablePanel pluginId={pluginId} />;
+      }
       const Builtin = BUILTIN_COMPONENTS[plugin.id];
       if (Builtin) {
         return <Builtin host={hostBridge} panelId={panelId} plugin={plugin} params={params} isMobile={isMobile} />;
@@ -1309,43 +1394,6 @@ export const WorkspaceShell: React.FC = () => {
       setMobileAiOpen(false);
     }
   }, [isMobile]);
-
-  if (pluginsError) {
-    return (
-      <div className="ws-fatal">
-        <div className="ws-fatal-card">
-          <div className="ws-fatal-title">
-            <AlertTriangle size={20} color="var(--red)" />
-            <h2>Plugin registry failed to load</h2>
-          </div>
-          <p className="ws-card-sub">
-            The Web UI could not fetch the plugin list from <code>/api/plugins</code>. Falling back to a reduced
-            hard-coded list would silently hide installed plugins, so startup is aborted instead.
-          </p>
-          <pre className="ws-pre">{pluginsError}</pre>
-          <strong>How to proceed</strong>
-          <ol className="ws-fatal-steps">
-            <li>
-              Check that the backend is running: <code>systemctl --user status workshop-web.service</code>
-            </li>
-            <li>
-              Check the server logs: <code>journalctl --user -u workshop-web.service -n 100</code>
-            </li>
-            <li>
-              Open <code>/api/plugins</code> directly to inspect the raw response.
-            </li>
-            <li>
-              Validate the <code>manifest.json</code> files in <code>plugins/</code> and <code>data/plugins/</code> -
-              invalid manifests are skipped silently by the backend.
-            </li>
-          </ol>
-          <button className="btn" onClick={() => window.location.reload()}>
-            <RefreshCw size={14} /> Reload
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <WorkshopProvider

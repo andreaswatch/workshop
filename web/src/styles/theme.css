@@ -1738,56 +1738,15 @@ pre,
   color: var(--text-primary);
 }
 
-/* Hard error screen when the plugin registry cannot be loaded */
-.ws-fatal {
-  min-height: 100vh;
-  min-height: 100dvh;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: var(--bg-canvas);
-  color: var(--text-primary);
+/* Spinning status icon for loading states */
+@keyframes ws-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
-.ws-fatal-card {
-  width: 100%;
-  max-width: 720px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 20px;
-  border-radius: 12px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-}
-
-.ws-fatal-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.ws-fatal-title h2 {
-  margin: 0;
-  font-size: 18px;
-}
-
-.ws-fatal-steps {
-  margin: 0;
-  padding-left: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  color: var(--text-secondary);
-}
-
-.ws-fatal-card .btn {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.ws-spin {
+  animation: ws-spin 1.2s linear infinite;
 }
 
 @media (max-width: 767px) {

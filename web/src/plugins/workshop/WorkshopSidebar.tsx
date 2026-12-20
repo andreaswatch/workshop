@@ -49,6 +49,7 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
     osTree,
     osAvailable,
     gitStatus,
+    warnings,
     treeMode,
     setTreeMode,
     query,
@@ -199,6 +200,35 @@ export const WorkshopSidebar: React.FC<WorkshopSidebarProps> = ({
         targetDir={targetDir}
         hideFooter
       />
+
+      {/* Non-fatal subsystem failures, surfaced instead of silently missing features */}
+      {warnings.length > 0 && (
+        <div
+          style={{
+            margin: "0 10px 8px",
+            padding: "8px 10px",
+            borderRadius: 8,
+            background: "var(--amber-soft)",
+            border: "1px solid var(--amber)",
+            color: "var(--text-secondary)",
+            fontSize: 11,
+            lineHeight: 1.5,
+            display: "flex",
+            flexDirection: "column",
+            gap: 4,
+          }}
+        >
+          {warnings.map((w) => (
+            <div key={w} style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
+              <span style={{ color: "var(--amber)", lineHeight: "16px" }}>!</span>
+              <span>{w}</span>
+            </div>
+          ))}
+          <button className="btn btn-ghost" style={{ alignSelf: "flex-start", padding: "2px 8px" }} onClick={() => loadAll()}>
+            <span style={{ fontSize: 11 }}>Retry</span>
+          </button>
+        </div>
+      )}
 
       {/* Footer: Target directory + Git status button */}
       <div className="tree-footer">
