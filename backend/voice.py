@@ -451,9 +451,14 @@ async def _stream_opencode_turn(
             if ev_type == "message.part.delta":
                 if props.get("field") != "text":
                     continue
+                msg_id = str(props.get("messageID") or "")
+                if msg_id and seen_assistant_ids and msg_id not in seen_assistant_ids:
+                    continue
                 delta = props.get("delta")
                 if isinstance(delta, str) and delta:
+                    part_id = str(props.get("partID") or msg_id or "default")
                     text_buffer += delta
+                    part_lengths[part_id] = part_lengths.get(part_id, 0) + len(delta)
                     sentences, text_buffer = extract_complete_sentences(text_buffer, flush=False)
                     for sentence in sentences:
                         if cancel_event.is_set():
