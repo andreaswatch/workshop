@@ -1,6 +1,8 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { execSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 
 /** Build identifier shown in the UI so stale bundles are easy to spot. */
 function appBuildId(): string {
@@ -30,8 +32,42 @@ function stripCrossOrigin(): Plugin {
   };
 }
 
+/** Copy Silero VAD worklet/model and ONNX Runtime WASM loader into dist/vad/ (and serve in dev). */
+function copyVadAssets(): Plugin {
+  const assets: Array<{ from: string; to: string; contentType: string }> = [
+    { from: "node_modules/@ricky0123/vad-web/dist/vad.worklet.bundle.min.js", to: "vad.worklet.bundle.min.js", contentType: "application/javascript" },
+    { from: "node_modules/@ricky0123/vad-web/dist/silero_vad_v5.onnx", to: "silero_vad_v5.onnx", contentType: "application/octet-stream" },
+    { from: "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs", to: "ort-wasm-simd-threaded.mjs", contentType: "application/javascript" },
+    { from: "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm", to: "ort-wasm-simd-threaded.wasm", contentType: "application/wasm" },
+  ];
+  return {
+    name: "copy-vad-assets",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const urlPath = (req.url || "").split("?")[0];
+        const match = assets.find((a) => urlPath === `/api/ui/vad/${a.to}`);
+        if (!match) return next();
+        const filePath = path.resolve(process.cwd(), match.from);
+        if (!fs.existsSync(filePath)) return next();
+        res.setHeader("Content-Type", match.contentType);
+        fs.createReadStream(filePath).pipe(res);
+      });
+    },
+    closeBundle() {
+      const outDir = path.resolve(process.cwd(), "dist/vad");
+      fs.mkdirSync(outDir, { recursive: true });
+      for (const asset of assets) {
+        const src = path.resolve(process.cwd(), asset.from);
+        if (fs.existsSync(src)) {
+          fs.copyFileSync(src, path.join(outDir, asset.to));
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), stripCrossOrigin()],
+  plugins: [react(), stripCrossOrigin(), copyVadAssets()],
   define: {
     __APP_BUILD__: JSON.stringify(appBuildId()),
   },

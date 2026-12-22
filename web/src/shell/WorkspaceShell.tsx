@@ -12,6 +12,7 @@ import {
   Bot,
   House,
   Layers,
+  Mic,
   PanelLeft,
   Puzzle,
   RefreshCw,
@@ -32,6 +33,7 @@ import { panelIdForSelection, type ExplorerSelection } from "../plugins/workshop
 import { SolidCraftPlugin } from "../plugins/solidcraft/SolidCraftPlugin";
 import { TerminalPlugin } from "../plugins/terminal/TerminalPlugin";
 import { AgentSidebar } from "./AiSidebar";
+import { VoiceOverlay } from "./VoiceOverlay";
 import { PluginIcon } from "./PluginIcon";
 import {
   SidebarContextMenu,
@@ -301,6 +303,7 @@ export const WorkspaceShell: React.FC = () => {
   const [mobileShowExplorer, setMobileShowExplorer] = useState<boolean>(true);
   const [mobileAiOpen, setMobileAiOpen] = useState<boolean>(false);
   const [mobileOpencodeOpen, setMobileOpencodeOpen] = useState<boolean>(false);
+  const [voiceOpen, setVoiceOpen] = useState<boolean>(false);
 
   const [openPanels, setOpenPanels] = useState<OpenPanelRecord[]>([
     {
@@ -1338,16 +1341,28 @@ export const WorkspaceShell: React.FC = () => {
           const def = SIDEBAR_BY_ID[id];
           const visible = isSidebarVisible(sidebarLayout, id);
           return (
-            <button
-              key={id}
-              id={`rail-toggle-${id}`}
-              className={`ws-rail-btn ${visible ? "active" : ""}`}
-              title={`${visible ? "Collapse" : "Open"} ${def.title} Sidebar`}
-              onClick={() => handleToggleSidebar(id)}
-              onContextMenu={(e) => handleOpenSidebarContextMenu(id, e)}
-            >
-              <SidebarIcon id={id} size={19} />
-            </button>
+            <React.Fragment key={id}>
+              <button
+                id={`rail-toggle-${id}`}
+                className={`ws-rail-btn ${visible ? "active" : ""}`}
+                title={`${visible ? "Collapse" : "Open"} ${def.title} Sidebar`}
+                onClick={() => handleToggleSidebar(id)}
+                onContextMenu={(e) => handleOpenSidebarContextMenu(id, e)}
+              >
+                <SidebarIcon id={id} size={19} />
+              </button>
+              {id === "opencode" && (
+                <button
+                  id="rail-toggle-voice"
+                  className={`ws-rail-btn ${voiceOpen ? "active" : ""}`}
+                  title={voiceOpen ? "Close Voice Chat" : "Open Voice Chat"}
+                  aria-pressed={voiceOpen}
+                  onClick={() => setVoiceOpen((v) => !v)}
+                >
+                  <Mic size={17} />
+                </button>
+              )}
+            </React.Fragment>
           );
         })}
 
@@ -1607,6 +1622,8 @@ export const WorkspaceShell: React.FC = () => {
           draggingResizer={draggingSideResizer === opencodeSide || suppressSidebarTransition}
           bridgeStatus={bridgeStatus}
           activeContextLabel={activeContextLabel}
+          voiceOpen={voiceOpen}
+          onToggleVoice={() => setVoiceOpen((v) => !v)}
           onClose={() => (isMobile ? setMobileOpencodeOpen(false) : handleCollapseSide(opencodeSide))}
           onMoveToOpposite={() => handleMoveSidebarToSide("opencode", getOppositeSide(opencodeSide))}
           onStartDrag={handleStartSidebarDrag}
@@ -1642,6 +1659,9 @@ export const WorkspaceShell: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* Floating local Voice Chat overlay */}
+        <VoiceOverlay open={voiceOpen} onClose={() => setVoiceOpen(false)} />
 
         {/* Global Toast Stack */}
         <div className="ws-toast-stack" aria-live="polite">

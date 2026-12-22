@@ -987,3 +987,60 @@ def test_terminal_websocket_pty_shell(tmp_path: Path) -> None:
     finally:
         server.should_exit = True
         thread.join(timeout=5)
+
+
+def test_voice_status_endpoint(tmp_path: Path, monkeypatch) -> None:
+    from backend import voice as voice_mod
+
+    async def _unreachable(_data_dir: Path, timeout: float = 1.5) -> bool:
+        return False
+
+    monkeypatch.setattr(voice_mod, "check_opencode_reachable", _unreachable)
+    data_dir = _copy_example_data(tmp_path)
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    resp = client.get("/api/voice/status")
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert "ready" in payload
+    assert "faster_whisper" in payload and "model" in payload["faster_whisper"]
+    assert "piper" in payload and "available" in payload["piper"]
+    assert payload["opencode"]["reachable"] is False
+
+
+def test_voice_markdown_and_sentence_splitting() -> None:
+    from backend.voice import CODE_BLOCK_NOTE, extract_complete_sentences, strip_markdown_for_speech
+
+    md = (
+        "## Status\n"
+        "Hier ist ein **wichtiger** Link: [Doku](https://example.com) und `foo()`.\n"
+        "```python\n"
+        "def build():\n"
+        "    return 42\n"
+        "```"
+    )
+    spoken = strip_markdown_for_speech(md)
+    assert "**" not in spoken
+    assert "https://example.com" not in spoken
+    assert "Doku" in spoken
+    assert "foo()" in spoken
+    assert CODE_BLOCK_NOTE in spoken
+
+    # Streaming sentence splitting: holds incomplete tail and open code fences.
+    sentences, rem = extract_complete_sentences("Hallo Welt! Wie geht es ")
+    assert sentences == ["Hallo Welt!"]
+    assert rem == "Wie geht es "
+
+    s2, rem2 = extract_complete_sentences("Vor dem Code. ```python\nprint('x')")
+    assert s2 == ["Vor dem Code."]
+    assert rem2.startswith("```python")
+
+    s3, rem3 = extract_complete_sentences(rem2 + "\n```\nFertig.")
+    assert CODE_BLOCK_NOTE in s3
+    assert rem3 == "Fertig."
+
+    s4, rem4 = extract_complete_sentences(rem3, flush=True)
+    assert s4 == ["Fertig."]
+    assert rem4 == ""
+

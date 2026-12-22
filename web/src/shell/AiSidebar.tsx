@@ -4,6 +4,7 @@ import {
   Bot,
   ExternalLink,
   GripVertical,
+  Mic,
   PanelLeftClose,
   PanelRightClose,
   RefreshCw,
@@ -13,7 +14,6 @@ import {
 import type { SidebarId, SidebarSide } from "./sidebarLayout";
 import { getTheme } from "./theme";
 import type { BridgeStatus } from "./useBridge";
-import { VoiceBar } from "./VoiceBar";
 import { attachPluginLinkInterceptor, frameDocument } from "./pluginLinks";
 
 export type AgentSidebarId = "ai" | "opencode";
@@ -29,6 +29,8 @@ interface AgentSidebarProps {
   draggingResizer?: boolean;
   bridgeStatus: BridgeStatus;
   activeContextLabel: string;
+  voiceOpen?: boolean;
+  onToggleVoice?: () => void;
   onClose: () => void;
   onMoveToOpposite?: () => void;
   onStartDrag?: (id: SidebarId, e: React.PointerEvent) => void;
@@ -72,6 +74,8 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
   draggingResizer = false,
   bridgeStatus,
   activeContextLabel,
+  voiceOpen = false,
+  onToggleVoice,
   onClose,
   onMoveToOpposite,
   onStartDrag,
@@ -147,6 +151,17 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
           )}
         </div>
         <div className="plugin-toolbar-group" style={{ flexWrap: "nowrap", gap: 2 }}>
+          {agentId === "opencode" && onToggleVoice && (
+            <button
+              id="btn-toggle-voice-overlay"
+              className={`btn btn-ghost btn-icon ${voiceOpen ? "active" : ""}`}
+              title={voiceOpen ? "Close Voice Chat" : "Open Voice Chat"}
+              aria-pressed={voiceOpen}
+              onClick={onToggleVoice}
+            >
+              <Mic size={14} />
+            </button>
+          )}
           <button
             className="btn btn-ghost btn-icon"
             title={text.reload}
@@ -198,7 +213,6 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
           }}
         />
       </div>
-      {agentId === "opencode" && <VoiceBar iframeRef={iframeRef} />}
     </aside>
   );
 };
