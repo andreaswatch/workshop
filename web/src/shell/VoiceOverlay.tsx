@@ -1,8 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Pause, Play, X } from "lucide-react";
+import { Mic, MicOff, Pause, Play, RefreshCw, X } from "lucide-react";
 import { MicVAD } from "@ricky0123/vad-web";
 
 type VoiceState = "connecting" | "listening" | "thinking" | "speaking" | "paused" | "error";
+
+interface VoiceSessionItem {
+  id: string;
+  title: string;
+  directory: string;
+  updated: number;
+}
 
 interface VoiceOverlayProps {
   open: boolean;
@@ -61,6 +68,9 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({ open, onClose }) => 
   const [transcript, setTranscript] = useState("");
   const [assistantLine, setAssistantLine] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<VoiceSessionItem[]>([]);
+  const [selectedSession, setSelectedSession] = useState<string>("");
+  const [activeSessionId, setActiveSessionId] = useState<string>("");
 
   const wsRef = useRef<WebSocket | null>(null);
   const vadRef = useRef<MicVAD | null>(null);
@@ -69,6 +79,17 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({ open, onClose }) => 
   const nextPlayTimeRef = useRef(0);
   const sourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const pausedRef = useRef(false);
+
+  const loadSessions = useCallback(async () => {
+    try {
+      const resp = await fetch("/api/voice/sessions");
+      if (!resp.ok) return;
+      const data = (await resp.json()) as { sessions?: VoiceSessionItem[] };
+      if (Array.isArray(data.sessions)) setSessions(data.sessions);
+    } catch {
+      // Ignore transient network errors while loading sessions.
+    }
+  }, []);
 
   const clearPlayback = useCallback(() => {
     for (const source of sourcesRef.current) {
@@ -115,6 +136,7 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({ open, onClose }) => 
     setError(null);
     setPaused(false);
     pausedRef.current = false;
+    void loadSessions();
 
     const ctx = new AudioContext();
     audioCtxRef.current = ctx;
@@ -136,7 +158,14 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({ open, onClose }) => 
           if (typeof msg.sample_rate === "number" && msg.sample_rate > 0) {
             sampleRateRef.current = msg.sample_rate;
           }
+          if (typeof msg.session_id === "string") setActiveSessionId(msg.session_id);
           setState(pausedRef.current ? "paused" : "listening");
+        } else if (msg.type === "session") {
+          if (typeof msg.session_id === "string") setActiveSessionId(msg.session_id);
+          if (msg.created && typeof msg.session_id === "string") {
+            setSelectedSession(msg.session_id);
+            void loadSessions();
+          }
         } else if (msg.type === "state" && !pausedRef.current) {
           if (msg.state === "listening" || msg.state === "thinking" || msg.state === "speaking") {
             setState(msg.state);
@@ -229,7 +258,15 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({ open, onClose }) => 
         audioCtxRef.current = null;
       }
     };
-  }, [open, clearPlayback, enqueuePcmChunk]);
+  }, [open, clearPlayback, enqueuePcmChunk, loadSessions]);
+
+  const handleSessionChange = useCallback((event: React.ChangeEvent<HTMLSelectElement>) => {
+    const value = event.target.value;
+    if (value !== "new") setSelectedSession(value);
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "config", session_id: value }));
+    }
+  }, []);
 
   const togglePause = useCallback(() => {
     const next = !pausedRef.current;
@@ -249,6 +286,8 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({ open, onClose }) => 
   }, [clearPlayback]);
 
   if (!open) return null;
+
+  const activeTitle = sessions.find((s) => s.id === activeSessionId)?.title;
 
   return (
     <div className={`ws-voice-overlay state-${state}`} role="dialog" aria-label="Voice Chat">
@@ -276,6 +315,34 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({ open, onClose }) => 
             <X size={14} />
           </button>
         </div>
+      </div>
+
+      <div className="ws-voice-session-row">
+        <select
+          className="ws-voice-session-select"
+          value={selectedSession}
+          onChange={handleSessionChange}
+          aria-label="Target OpenCode session"
+          title={activeSessionId ? `Active session: ${activeSessionId}` : "Target OpenCode session"}
+        >
+          <option value="">
+            {activeTitle ? `Auto: ${activeTitle}` : "Auto (latest updated)"}
+          </option>
+          {sessions.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.title}
+            </option>
+          ))}
+          <option value="new">+ New session</option>
+        </select>
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
+          title="Refresh sessions"
+          onClick={() => void loadSessions()}
+        >
+          <RefreshCw size={12} />
+        </button>
       </div>
 
       {error && <div className="ws-voice-overlay-error">{error}</div>}

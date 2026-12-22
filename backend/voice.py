@@ -267,6 +267,51 @@ async def check_opencode_reachable(data_dir: Path, timeout: float = 1.5) -> bool
     return False
 
 
+async def list_opencode_sessions(
+    client: httpx.AsyncClient,
+    directory: str | None = None,
+    limit: int = 40,
+) -> list[dict[str, Any]]:
+    """List OpenCode sessions sorted most-recently-updated first."""
+    target_dir = directory or str(REPO_ROOT)
+    resp = await client.get("/session", params={"directory": target_dir})
+    resp.raise_for_status()
+    sessions = resp.json()
+    if not isinstance(sessions, list):
+        return []
+
+    def _sort_key(item: dict[str, Any]) -> float:
+        time_info = item.get("time") or {}
+        return float(time_info.get("updated") or time_info.get("created") or 0)
+
+    valid = [s for s in sessions if isinstance(s, dict) and s.get("id")]
+    same_dir = [s for s in valid if s.get("directory") == target_dir]
+    pool = same_dir or valid
+    pool.sort(key=_sort_key, reverse=True)
+    return [
+        {
+            "id": str(s["id"]),
+            "title": str(s.get("title") or "").strip() or str(s["id"])[:8],
+            "directory": str(s.get("directory") or ""),
+            "updated": _sort_key(s),
+        }
+        for s in pool[:limit]
+    ]
+
+
+async def create_opencode_session(
+    client: httpx.AsyncClient,
+    title: str = "Voice Chat",
+    directory: str | None = None,
+) -> str:
+    """Create a new OpenCode session for the workshop directory."""
+    target_dir = directory or str(REPO_ROOT)
+    resp = await client.post("/session", params={"directory": target_dir}, json={"title": title})
+    resp.raise_for_status()
+    created = resp.json()
+    return str(created["id"])
+
+
 async def resolve_opencode_session(
     client: httpx.AsyncClient,
     requested_id: str | None = None,
@@ -275,27 +320,10 @@ async def resolve_opencode_session(
     """Attach to the requested session, the latest workshop session, or create a new one."""
     if requested_id:
         return requested_id
-    target_dir = directory or str(REPO_ROOT)
-    params = {"directory": target_dir}
-    resp = await client.get("/session", params=params)
-    resp.raise_for_status()
-    sessions = resp.json()
-    if isinstance(sessions, list) and sessions:
-        def _sort_key(item: dict[str, Any]) -> float:
-            time_info = item.get("time") or {}
-            return float(time_info.get("updated") or time_info.get("created") or 0)
-
-        matching = [s for s in sessions if isinstance(s, dict) and s.get("id")]
-        same_dir = [s for s in matching if s.get("directory") == target_dir]
-        pool = same_dir or matching
-        if pool:
-            pool.sort(key=_sort_key, reverse=True)
-            return str(pool[0]["id"])
-
-    create_resp = await client.post("/session", params=params, json={"title": "Voice Chat"})
-    create_resp.raise_for_status()
-    created = create_resp.json()
-    return str(created["id"])
+    sessions = await list_opencode_sessions(client, directory=directory, limit=1)
+    if sessions:
+        return sessions[0]["id"]
+    return await create_opencode_session(client, directory=directory)
 
 
 class PiperStreamController:
@@ -506,6 +534,29 @@ def create_voice_router(get_data_dir: Callable[[], Path]) -> APIRouter:
             },
         }
 
+    @router.get("/api/voice/sessions")
+    async def voice_sessions() -> dict[str, Any]:
+        headers: dict[str, str] = {}
+        auth = opencode_auth_header(get_data_dir())
+        if auth:
+            headers["Authorization"] = auth
+        try:
+            async with httpx.AsyncClient(base_url=opencode_base_url(), headers=headers, timeout=5.0) as client:
+                sessions = await list_opencode_sessions(client)
+            return {"sessions": sessions}
+        except httpx.HTTPError as exc:
+            return {"sessions": [], "error": str(exc)}
+
+    @router.post("/api/voice/sessions")
+    async def voice_create_session() -> dict[str, Any]:
+        headers: dict[str, str] = {}
+        auth = opencode_auth_header(get_data_dir())
+        if auth:
+            headers["Authorization"] = auth
+        async with httpx.AsyncClient(base_url=opencode_base_url(), headers=headers, timeout=10.0) as client:
+            session_id = await create_opencode_session(client)
+        return {"id": session_id}
+
     @router.websocket("/api/voice/ws")
     async def voice_ws(ws: WebSocket) -> None:
         await ws.accept()
@@ -516,7 +567,9 @@ def create_voice_router(get_data_dir: Callable[[], Path]) -> APIRouter:
         piper = PiperStreamController(piper_bin, piper_model)
 
         language = DEFAULT_LANGUAGE
-        session_id: str | None = None
+        # None = auto-follow most recently updated session on every turn.
+        selected_session_id: str | None = None
+        active_session_id: str | None = None
         active_turn: asyncio.Task[None] | None = None
         cancel_event = asyncio.Event()
 
@@ -536,19 +589,20 @@ def create_voice_router(get_data_dir: Callable[[], Path]) -> APIRouter:
                 except (asyncio.CancelledError, Exception):
                     pass
             active_turn = None
-            if notify_abort and session_id:
-                await _abort_opencode_session(client, session_id)
+            if notify_abort and active_session_id:
+                await _abort_opencode_session(client, active_session_id)
 
         async with httpx.AsyncClient(base_url=opencode_base_url(), headers=headers) as client:
             try:
-                session_id = await resolve_opencode_session(client)
+                active_session_id = await resolve_opencode_session(client)
             except httpx.HTTPError:
-                session_id = None
+                active_session_id = None
 
             await ws.send_json(
                 {
                     "type": "ready",
-                    "session_id": session_id,
+                    "session_id": active_session_id,
+                    "selected_session_id": selected_session_id or "",
                     "language": language,
                     "sample_rate": sample_rate,
                     "stt_loaded": _stt_model is not None,
@@ -557,7 +611,7 @@ def create_voice_router(get_data_dir: Callable[[], Path]) -> APIRouter:
             )
 
             async def handle_audio_turn(audio_bytes: bytes) -> None:
-                nonlocal session_id
+                nonlocal active_session_id
                 try:
                     await ws.send_json({"type": "state", "state": "thinking"})
                     transcript = await asyncio.to_thread(transcribe_wav_bytes, audio_bytes, language)
@@ -566,7 +620,8 @@ def create_voice_router(get_data_dir: Callable[[], Path]) -> APIRouter:
                         return
 
                     await ws.send_json({"type": "transcript", "text": transcript})
-                    session_id = await resolve_opencode_session(client, requested_id=session_id)
+                    active_session_id = await resolve_opencode_session(client, requested_id=selected_session_id)
+                    await ws.send_json({"type": "session", "session_id": active_session_id})
 
                     piper.reset()
                     speaking_sent = False
@@ -580,7 +635,7 @@ def create_voice_router(get_data_dir: Callable[[], Path]) -> APIRouter:
                             await ws.send_json({"type": "state", "state": "speaking"})
                         await piper.synthesize_and_send(ws, sentence)
 
-                    await _stream_opencode_turn(client, session_id, transcript, on_sentence, cancel_event)
+                    await _stream_opencode_turn(client, active_session_id, transcript, on_sentence, cancel_event)
                     if not cancel_event.is_set():
                         await ws.send_json({"type": "turn_done"})
                         await ws.send_json({"type": "state", "state": "listening"})
@@ -607,8 +662,23 @@ def create_voice_router(get_data_dir: Callable[[], Path]) -> APIRouter:
                         elif msg_type == "config":
                             if isinstance(data.get("language"), str) and data["language"].strip():
                                 language = data["language"].strip()
-                            if isinstance(data.get("session_id"), str) and data["session_id"].strip():
-                                session_id = data["session_id"].strip()
+                            if "session_id" in data:
+                                raw_sid = str(data.get("session_id") or "").strip()
+                                if raw_sid == "new":
+                                    try:
+                                        new_id = await create_opencode_session(client)
+                                        selected_session_id = new_id
+                                        active_session_id = new_id
+                                        await ws.send_json({"type": "session", "session_id": new_id, "created": True})
+                                    except httpx.HTTPError as exc:
+                                        await ws.send_json({"type": "error", "message": str(exc)})
+                                elif raw_sid:
+                                    selected_session_id = raw_sid
+                                    active_session_id = raw_sid
+                                    await ws.send_json({"type": "session", "session_id": raw_sid})
+                                else:
+                                    selected_session_id = None
+                                    await ws.send_json({"type": "session", "session_id": active_session_id, "auto": True})
                         elif msg_type == "barge_in":
                             await cancel_active_turn(client, notify_abort=True)
                             await ws.send_json({"type": "state", "state": "listening"})

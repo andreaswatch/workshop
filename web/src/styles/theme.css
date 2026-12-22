@@ -563,6 +563,29 @@ pre,
   color: var(--red);
 }
 
+.ws-voice-session-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ws-voice-session-select {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-rail);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11px;
+  padding: 4px 6px;
+  outline: none;
+}
+
+.ws-voice-session-select:focus {
+  border-color: var(--accent);
+}
+
 
 /* ============================================================================
    Mobile Layout (< 768px)
