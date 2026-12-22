@@ -554,6 +554,122 @@ def test_mcp_capability_url_and_default_session(tmp_path: Path) -> None:
         thread.join(timeout=5)
 
 
+def test_mcp_full_agent_parity_tools(tmp_path: Path) -> None:
+    """Files, Git, shell, inventory and telemetry tools give MCP agents local-agent parity."""
+    data_dir = _copy_example_data(tmp_path)
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    def _create(name: str, scopes: list[str]) -> tuple[str, str]:
+        r = client.post("/api/tokens", json={"name": name, "scopes": scopes})
+        assert r.status_code == 200
+        return r.json()["token"], r.json()["record"]["id"]
+
+    def _call(token: str, tool: str, arguments: dict) -> dict:
+        r = client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert r.status_code == 200
+        body = r.json()["result"]
+        text = body["content"][0]["text"]
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = text
+        return {"isError": body["isError"], "text": text, "data": parsed}
+
+    read_tok, _read_id = _create("parity-read", ["read"])
+    files_tok, files_id = _create("parity-files", ["read", "files"])
+    shell_tok, _shell_id = _create("parity-shell", ["read", "control", "files", "shell"])
+
+    # Scope visibility: files tools need 'files', run_command needs 'shell'
+    r_tools = client.post(
+        "/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        headers={"Authorization": f"Bearer {files_tok}"},
+    )
+    names = {t["name"] for t in r_tools.json()["result"]["tools"]}
+    assert {"fs_read", "fs_write", "fs_tree", "fs_search", "fs_mkdir", "fs_move", "fs_delete",
+            "git_status", "git_diff", "git_commit"}.issubset(names)
+    assert "run_command" not in names
+
+    # Read tools (scope 'read') work headless without a browser session
+    inv = _call(read_tok, "inventory_get", {})
+    assert inv["isError"] is False and inv["data"]["counts"]["machines"] >= 1
+    cad = _call(read_tok, "cad_list_files", {})
+    assert cad["isError"] is False and "files" in cad["data"]
+
+    # fs_read: data-relative and @os/ paths, plus offset/limit line slicing
+    idx = _call(files_tok, "fs_read", {"path": "index.yaml"})
+    assert idx["isError"] is False and "machines" in idx["data"]["content"]
+    agents_md = _call(files_tok, "fs_read", {"path": "@os/AGENTS.md", "offset": 1, "limit": 5})
+    assert agents_md["isError"] is False
+    assert agents_md["data"]["total_lines"] > 5 and agents_md["data"]["line_end"] == 5
+
+    # Path traversal is blocked inside the MCP tool as well
+    traversal = _call(files_tok, "fs_read", {"path": "../../../etc/passwd"})
+    assert traversal["isError"] is True
+
+    # fs_write + fs_search roundtrip (headless, no browser needed)
+    w = _call(files_tok, "fs_write", {"path": "notes/mcp-test.txt", "content": "parity probe needle-42"})
+    assert w["isError"] is False and w["data"]["ok"] is True
+    s = _call(files_tok, "fs_search", {"pattern": "needle-42", "include": "*.txt"})
+    assert s["isError"] is False
+    assert any(m["path"] == "notes/mcp-test.txt" for m in s["data"]["matches"])
+    assert (data_dir / "notes" / "mcp-test.txt").exists()
+
+    # ETag concurrency guard
+    etag = w["data"]["etag"]
+    stale = _call(files_tok, "fs_write", {
+        "path": "notes/mcp-test.txt", "content": "x", "expected_etag": "deadbeef",
+    })
+    assert stale["isError"] is True
+    fresh = _call(files_tok, "fs_write", {
+        "path": "notes/mcp-test.txt", "content": "replaced", "expected_etag": etag,
+    })
+    assert fresh["isError"] is False
+
+    # Git tool on the data repo (example data has no .git -> graceful non-git answer)
+    gs = _call(files_tok, "git_status", {})
+    assert gs["isError"] is False and gs["data"]["is_git"] is False
+
+    # Scope gating: files token cannot run commands
+    denied = _call(files_tok, "run_command", {"command": "echo hi"})
+    assert denied["isError"] is True and "shell" in denied["text"]
+    assert "ACCESS DENIED" in denied["text"] and "not permitted" in denied["text"]
+
+    # shell token runs a real command on the host, cwd defaults to the OS repo root
+    ok = _call(shell_tok, "run_command", {"command": "basename \"$PWD\""})
+    assert ok["isError"] is False and ok["data"]["returncode"] == 0
+    assert ok["data"]["stdout"].strip() == "workshop"
+    ok_data = _call(shell_tok, "run_command", {"command": "basename \"$PWD\"", "cwd": "data"})
+    assert ok_data["data"]["stdout"].strip() == "data"
+    fail = _call(shell_tok, "run_command", {"command": "exit 3"})
+    assert fail["isError"] is True and fail["data"]["returncode"] == 3
+
+    # The loopback REST endpoint backs the local stdio MCP server
+    r_exec = client.post("/api/exec", json={"command": "echo rest-exec", "timeout": 10})
+    assert r_exec.status_code == 200 and r_exec.json()["stdout"].strip() == "rest-exec"
+    r_search = client.get("/api/fs/search", params={"pattern": "replaced", "include": "*.txt"})
+    assert r_search.status_code == 200 and r_search.json()["match_count"] >= 1
+
+    # Token scopes can be extended afterwards (e.g. tokens issued before an update)
+    r_up = client.post(f"/api/tokens/{files_id}/scopes", json={"scopes": ["read", "files", "shell"]})
+    assert r_up.status_code == 200
+    assert r_up.json()["record"]["scopes"] == ["read", "files", "shell"]
+    upgraded = _call(files_tok, "run_command", {"command": "echo upgraded"})
+    assert upgraded["isError"] is False and upgraded["data"]["stdout"].strip() == "upgraded"
+    # Reducing to read-only removes the tools again; invalid scopes are rejected
+    r_down = client.post(f"/api/tokens/{files_id}/scopes", json={"scopes": ["read"]})
+    assert r_down.json()["record"]["scopes"] == ["read"]
+    assert _call(files_tok, "fs_read", {"path": "index.yaml"})["isError"] is True
+    r_bad = client.post(f"/api/tokens/{files_id}/scopes", json={"scopes": ["read", "root"]})
+    assert r_bad.status_code == 400
+    r_missing = client.post("/api/tokens/00000000/scopes", json={"scopes": ["read"]})
+    assert r_missing.status_code == 404
+
+
 def test_mcp_oauth_flow_for_gemini_custom_apps(tmp_path: Path) -> None:
     """Google's Connected Apps requirements: discovery inside the resource path,
     dynamic client registration, PKCE S256 authorization code flow; the issued

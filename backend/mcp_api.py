@@ -1,13 +1,24 @@
 """MCP Streamable HTTP endpoint for external agents.
 
 Speaks JSON-RPC 2.0 over ``POST /mcp`` (MCP revisions 2025-06-18 / 2025-03-26 /
-2024-11-05, stateless) and exposes the live Workshop UI bridge as MCP tools.
-Authentication is a per-agent bearer token managed in the Web UI; tokens carry
-the scopes ``read`` (inspect sessions/plugins) and ``control`` (drive the UI).
+2024-11-05, stateless) and exposes the full local-agent capability set to remote
+MCP clients (Gemini/ChatGPT web, Claude, Copilot, ...):
+
+- UI control through the live Workshop browser bridge (``ui_*``, ``solidcraft_call``),
+- sandboxed file access to workshop-data and the Workshop OS repo (``fs_*``),
+- data-repo Git operations (``git_status`` / ``git_diff`` / ``git_commit``),
+- host command execution (``run_command``), and
+- workshop inventory, CAD file index and live printer telemetry (read-only).
+
+Authentication is a per-agent bearer token managed in the Web UI; tokens carry the
+scopes ``read`` (inspect sessions/plugins/inventory), ``control`` (drive the UI),
+``files`` (read/write sandboxed files and Git) and ``shell`` (run commands on the
+host, exactly like a local agent).
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from pathlib import Path
@@ -17,25 +28,55 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from backend.bridge import BridgeHub
+from backend.exec_api import resolve_command_cwd, run_command_core
+from backend.fs_api import (
+    fs_delete_core,
+    fs_mkdir_core,
+    fs_move_core,
+    fs_read_core,
+    fs_search_core,
+    fs_tree_core,
+    fs_write_core,
+    git_commit_core,
+    git_diff_core,
+    git_status_core,
+)
+from backend.inventory import build_inventory_payload, list_cad_files, query_snapmaker_live
 from backend.plugins import public_plugin_list
-from backend.tokens import SCOPE_CONTROL, SCOPE_READ, TokenStore
+from backend.tokens import SCOPE_CONTROL, SCOPE_FILES, SCOPE_READ, SCOPE_SHELL, TokenStore
 
 SUPPORTED_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-SERVER_INFO = {"name": "workshop-ui", "version": "2.0.0"}
+SERVER_INFO = {"name": "workshop-ui", "version": "2.1.0"}
 INSTRUCTIONS = (
-    "Controls the user's live Workshop Web OS browser sessions. The user refers to a "
-    "browser session by its name (for example 'werkstatt-desktop' or 'tablet'): when the "
-    "user names a session in their request, pass exactly that name as the tool's session "
-    "argument. Without a session argument, the token's default session applies, else the "
-    "most recently active session. Call ui_list_sessions to discover session names. "
-    "Reading tools need the 'read' scope; tools that change the UI need the 'control' "
-    "scope. A connected browser session is required for everything except "
-    "ui_list_sessions and ui_list_plugins."
+    "Full access to the user's Workshop Web OS, equivalent to what a local coding agent "
+    "(opencode/Antigravity) can do. Capabilities: (1) drive the live browser UI through "
+    "ui_* tools and solidcraft_call - the user refers to a browser session by its name "
+    "(for example 'werkstatt-desktop' or 'tablet'); when the user names a session, pass "
+    "exactly that name as the tool's session argument, else the token's default session, "
+    "else the most recently active session (ui_list_sessions discovers names; a connected "
+    "browser session is required only for the ui_* / solidcraft tools). (2) Read and write "
+    "files with the fs_* tools: paths are relative to workshop-data (index.yaml, specs/, "
+    "projects/, maintenance/, ...) or prefixed '@os/' for the Workshop OS repository "
+    "(backend/, web/, scripts/, docs/). Keep data/index.yaml synchronized when adding "
+    "IDs (M-xxx, A-xxx, F-xxx, R-xxx, P-xxx, W-xxx); assign sequential unique IDs. (3) Git "
+    "in workshop-data via git_status/git_diff/git_commit - commit only when the user asks. "
+    "(4) run_command executes a shell command on the host (scope 'shell'): the default "
+    "cwd is the Workshop OS repo root; use 'data/' for the private data repo. Never "
+    "restart services with systemctl (it blocks); use scripts/restart_services.sh instead. "
+    "(5) Read-only helpers: inventory_get (machines/accessories/furniture/rooms/projects), "
+    "machine_telemetry (live Moonraker printer state), cad_list_files (CAD/mesh index). "
+    "Scopes: read = inspect, control = change the UI, files = fs_*/git_* tools, "
+    "shell = run_command."
 )
 
 _SESSION_PROP = {
     "type": "string",
     "description": "Browser session by its name (or client_id), exactly as the user referred to it; default: the token's default session, else the most recently active session.",
+}
+
+_PATH_PROP = {
+    "type": "string",
+    "description": "Wire path: relative to workshop-data (e.g. 'index.yaml', 'specs/machines/M-001-snapmaker.yaml') or '@os/'-prefixed for the Workshop OS repo (e.g. '@os/scripts/web_ui.py').",
 }
 
 
@@ -59,6 +100,7 @@ def _tool(
 
 
 TOOLS: list[dict[str, Any]] = [
+    # ---- live UI control (browser bridge) -----------------------------------
     _tool(
         "ui_list_sessions",
         "List all connected Workshop Web OS browser sessions with their name, device, "
@@ -89,8 +131,8 @@ TOOLS: list[dict[str, Any]] = [
     ),
     _tool(
         "ui_open_file",
-        "Open a file from workshop-data in its registered plugin (e.g. .sc in SolidCraft, "
-        ".yaml/.md/code in the Workshop editor).",
+        "Open a file from workshop-data in its registered plugin in the browser (e.g. .sc in "
+        "SolidCraft, .yaml/.md/code in the Workshop editor).",
         {
             "path": {"type": "string", "description": "Path relative to workshop-data."},
             "plugin_id": {"type": "string", "description": "Optional explicit plugin override."},
@@ -159,6 +201,138 @@ TOOLS: list[dict[str, Any]] = [
         required=("message",),
         scope=SCOPE_CONTROL,
     ),
+    # ---- workshop knowledge (read-only) -------------------------------------
+    _tool(
+        "inventory_get",
+        "Full workshop inventory from data/index.yaml merged with all spec files: machines, "
+        "accessories, furniture, rooms, and projects (with tasks.md and file lists). Use this "
+        "to resolve IDs (M-xxx, A-xxx, F-xxx, R-xxx, P-xxx) before touching specs.",
+    ),
+    _tool(
+        "machine_telemetry",
+        "Live Moonraker telemetry (printer state, active file, toolheads, filament) for the "
+        "configured 3D printer; falls back with an error if the printer is offline.",
+        {
+            "machine_id": {"type": "string", "description": "Optional machine ID (e.g. 'M-001'); default: first Moonraker-enabled machine."},
+        },
+    ),
+    _tool(
+        "cad_list_files",
+        "List SolidCraft CAD and mesh files (.sc, .step, .stl, .glb, .3mf, .obj, ...) under "
+        "workshop-data projects.",
+    ),
+    # ---- sandboxed filesystem (workshop-data + Workshop OS repo) -----------
+    _tool(
+        "fs_read",
+        "Read a file (text or metadata for binary). Optional offset/limit return a 1-based "
+        "line slice for large files.",
+        {
+            "path": _PATH_PROP,
+            "offset": {"type": "integer", "minimum": 1, "description": "First line to return (1-based)."},
+            "limit": {"type": "integer", "minimum": 1, "description": "Number of lines to return."},
+        },
+        required=("path",),
+        scope=SCOPE_FILES,
+    ),
+    _tool(
+        "fs_write",
+        "Write a file atomically (creates parent directories). Pass expected_etag from a "
+        "previous fs_read to detect concurrent edits. Remember to keep data/index.yaml in "
+        "sync when adding or renaming registry entries.",
+        {
+            "path": _PATH_PROP,
+            "content": {"type": "string"},
+            "expected_etag": {"type": "string", "description": "Optional concurrency guard from fs_read."},
+            "create_parents": {"type": "boolean", "default": True},
+        },
+        required=("path", "content"),
+        scope=SCOPE_FILES,
+    ),
+    _tool(
+        "fs_tree",
+        "Directory tree (depth-limited) of workshop-data or, with '@os/', the Workshop OS repo.",
+        {
+            "path": {**_PATH_PROP, "description": "Optional directory; default: workshop-data root."},
+            "depth": {"type": "integer", "minimum": 1, "maximum": 10, "default": 4},
+            "include_hidden": {"type": "boolean", "default": False},
+        },
+        scope=SCOPE_FILES,
+    ),
+    _tool(
+        "fs_search",
+        "Grep-style regex content search across sandboxed files; returns path, line number "
+        "and line text.",
+        {
+            "pattern": {"type": "string", "description": "Regular expression."},
+            "path": {**_PATH_PROP, "description": "Optional directory or file to search; default: workshop-data root."},
+            "include": {"type": "string", "description": "Optional comma-separated filename globs (e.g. '*.yaml,*.md')."},
+            "max_results": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
+        },
+        required=("pattern",),
+        scope=SCOPE_FILES,
+    ),
+    _tool(
+        "fs_mkdir",
+        "Create a directory (including parents).",
+        {"path": _PATH_PROP},
+        required=("path",),
+        scope=SCOPE_FILES,
+    ),
+    _tool(
+        "fs_move",
+        "Move or rename a file or directory within the same root (data or OS).",
+        {
+            "src": _PATH_PROP,
+            "dst": _PATH_PROP,
+        },
+        required=("src", "dst"),
+        scope=SCOPE_FILES,
+    ),
+    _tool(
+        "fs_delete",
+        "Delete a file or directory (recursively) inside the sandbox.",
+        {"path": _PATH_PROP},
+        required=("path",),
+        scope=SCOPE_FILES,
+    ),
+    # ---- Git in the private data repository ----------------------------------
+    _tool(
+        "git_status",
+        "Git status of the private workshop-data repository (branch and changed paths).",
+        scope=SCOPE_FILES,
+    ),
+    _tool(
+        "git_diff",
+        "Uncommitted diff of the workshop-data repository, optionally limited to one path.",
+        {"path": {"type": "string", "description": "Optional path relative to workshop-data."}},
+        scope=SCOPE_FILES,
+    ),
+    _tool(
+        "git_commit",
+        "Stage and commit in the workshop-data repository. Commit only when the user asks.",
+        {
+            "message": {"type": "string"},
+            "paths": {"type": "array", "items": {"type": "string"}, "description": "Optional paths to stage; default: all changes."},
+        },
+        required=("message",),
+        scope=SCOPE_FILES,
+    ),
+    # ---- host shell ----------------------------------------------------------
+    _tool(
+        "run_command",
+        "Run a shell command on the Workshop OS host with bash, capturing stdout/stderr and "
+        "the exit code - the same access a local coding agent has. Default cwd is the "
+        "Workshop OS repo root; pass cwd='data' for the private data repo or an '@os/' path. "
+        "Caution: never restart services with systemctl --user restart (it blocks the "
+        "agent); use scripts/restart_services.sh [web|agents|all] instead.",
+        {
+            "command": {"type": "string"},
+            "cwd": {"type": "string", "description": "Optional working directory (wire path or 'data'); default: Workshop OS repo root."},
+            "timeout": {"type": "number", "minimum": 1, "maximum": 600, "default": 60, "description": "Seconds until the command is killed."},
+        },
+        required=("command",),
+        scope=SCOPE_SHELL,
+    ),
 ]
 
 TOOLS_BY_NAME = {t["name"]: t for t in TOOLS}
@@ -214,9 +388,27 @@ def _resolve_session(args: dict[str, Any], record: dict[str, Any]) -> str | None
     return str(record.get("default_session") or "").strip() or None
 
 
+def _opt_int(args: dict[str, Any], key: str) -> int | None:
+    value = args.get(key)
+    if value is None:
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 1 else None
+
+
+async def _notify_fs(on_fs_change, event: str, path: str) -> None:
+    if on_fs_change is not None:
+        await on_fs_change({"event": event, "path": path})
+
+
 async def _call_tool(
     hub: BridgeHub,
     data_dir: Path,
+    repo_root: Path,
+    on_fs_change,
     name: str,
     args: dict[str, Any],
     scopes: list[str],
@@ -227,11 +419,134 @@ async def _call_tool(
         return _tool_result(f"Unknown tool '{name}'", is_error=True)
     if tool["_scope"] not in scopes:
         return _tool_result(
-            f"This token lacks the '{tool['_scope']}' scope required for '{name}'.",
+            f"ACCESS DENIED: this agent token does not have the '{tool['_scope']}' scope, so '{name}' "
+            f"is not permitted. Nothing was changed. The operator can grant the missing scope to this "
+            f"token in the Workshop Web UI (Home tab -> External Agents & MCP Access -> token scopes), "
+            f"or create a new token with all scopes. Tell the user about this limitation.",
             is_error=True,
         )
     session = _resolve_session(args, record)
     try:
+        # ---- workshop knowledge (no browser session required) ----
+        if name == "inventory_get":
+            return _tool_result(await asyncio.to_thread(build_inventory_payload, data_dir))
+        if name == "machine_telemetry":
+            if query_snapmaker_live is None:
+                return _tool_result("snapmaker_live module unavailable on the host", is_error=True)
+            machine_id = str(args.get("machine_id") or "").strip() or None
+            try:
+                live = await asyncio.to_thread(
+                    query_snapmaker_live, None, data_dir=data_dir, machine_id=machine_id
+                )
+                return _tool_result({"online": True, "live": live})
+            except Exception as exc:
+                return _tool_result({"online": False, "error": str(exc)})
+        if name == "cad_list_files":
+            return _tool_result({"files": await asyncio.to_thread(list_cad_files, data_dir)})
+
+        # ---- sandboxed filesystem (no browser session required) ----
+        if name == "fs_read":
+            result = await asyncio.to_thread(
+                fs_read_core,
+                data_dir,
+                repo_root,
+                str(args.get("path") or ""),
+                offset=_opt_int(args, "offset"),
+                limit=_opt_int(args, "limit"),
+            )
+            return _tool_result(result)
+        if name == "fs_write":
+            content = args.get("content")
+            if not isinstance(content, str):
+                return _tool_result("fs_write: 'content' must be a string", is_error=True)
+            result = await asyncio.to_thread(
+                fs_write_core,
+                data_dir,
+                repo_root,
+                str(args.get("path") or ""),
+                content,
+                expected_etag=str(args["expected_etag"]) if args.get("expected_etag") else None,
+                create_parents=bool(args.get("create_parents", True)),
+            )
+            await _notify_fs(on_fs_change, "write", result["path"])
+            return _tool_result(result)
+        if name == "fs_tree":
+            result = await asyncio.to_thread(
+                fs_tree_core,
+                data_dir,
+                repo_root,
+                str(args.get("path") or ""),
+                depth=min(max(_opt_int(args, "depth") or 4, 1), 10),
+                include_hidden=bool(args.get("include_hidden", False)),
+            )
+            return _tool_result(result)
+        if name == "fs_search":
+            result = await asyncio.to_thread(
+                fs_search_core,
+                data_dir,
+                repo_root,
+                str(args.get("path") or ""),
+                str(args.get("pattern") or ""),
+                include=str(args.get("include") or ""),
+                max_results=_opt_int(args, "max_results") or 100,
+            )
+            return _tool_result(result)
+        if name == "fs_mkdir":
+            result = await asyncio.to_thread(fs_mkdir_core, data_dir, repo_root, str(args.get("path") or ""))
+            await _notify_fs(on_fs_change, "mkdir", result["path"])
+            return _tool_result(result)
+        if name == "fs_move":
+            result = await asyncio.to_thread(
+                fs_move_core,
+                data_dir,
+                repo_root,
+                str(args.get("src") or ""),
+                str(args.get("dst") or ""),
+            )
+            await _notify_fs(on_fs_change, "move", result["dst"])
+            return _tool_result(result)
+        if name == "fs_delete":
+            result = await asyncio.to_thread(fs_delete_core, data_dir, repo_root, str(args.get("path") or ""))
+            await _notify_fs(on_fs_change, "delete", result["path"])
+            return _tool_result(result)
+        if name == "git_status":
+            return _tool_result(await asyncio.to_thread(git_status_core, data_dir))
+        if name == "git_diff":
+            diff_path = args.get("path")
+            result = await asyncio.to_thread(
+                git_diff_core, data_dir, str(diff_path) if diff_path else None
+            )
+            return _tool_result(result)
+        if name == "git_commit":
+            paths = args.get("paths")
+            result = await asyncio.to_thread(
+                git_commit_core,
+                data_dir,
+                str(args.get("message") or ""),
+                [str(p) for p in paths] if isinstance(paths, list) else None,
+            )
+            await _notify_fs(on_fs_change, "git", "")
+            return _tool_result(result)
+
+        # ---- host shell (no browser session required) ----
+        if name == "run_command":
+            cwd = await asyncio.to_thread(
+                resolve_command_cwd, data_dir, repo_root, str(args.get("cwd") or "")
+            )
+            try:
+                result = await asyncio.to_thread(
+                    run_command_core,
+                    str(args.get("command") or ""),
+                    cwd=cwd,
+                    timeout=float(args.get("timeout") or 60.0),
+                )
+            except (TypeError, ValueError):
+                return _tool_result("run_command: invalid timeout", is_error=True)
+            if result["returncode"] != 0:
+                return _tool_result(result, is_error=True)
+            return _tool_result(result)
+
+        # ---- live UI control (browser bridge) ----
         if name == "ui_list_sessions":
             return _tool_result({"sessions": hub.list_clients()})
         if name == "ui_get_state":
@@ -293,6 +608,8 @@ async def _handle_message(
     msg: Any,
     hub: BridgeHub,
     data_dir: Path,
+    repo_root: Path,
+    on_fs_change,
     record: dict[str, Any],
 ) -> dict[str, Any] | None:
     scopes = list(record.get("scopes") or [])
@@ -332,7 +649,7 @@ async def _handle_message(
         args = params.get("arguments") or {}
         if not isinstance(args, dict):
             return _rpc_err(req_id, -32602, "arguments must be an object")
-        result = await _call_tool(hub, data_dir, name, args, scopes, record)
+        result = await _call_tool(hub, data_dir, repo_root, on_fs_change, name, args, scopes, record)
         return None if is_notification else _rpc_ok(req_id, result)
 
     if is_notification:
@@ -340,8 +657,15 @@ async def _handle_message(
     return _rpc_err(req_id, -32601, f"Method not found: {method}")
 
 
-def create_mcp_router(hub: BridgeHub, token_store: TokenStore, data_dir: Path) -> APIRouter:
+def create_mcp_router(
+    hub: BridgeHub,
+    token_store: TokenStore,
+    data_dir: Path,
+    repo_root: Path | None = None,
+    on_fs_change=None,
+) -> APIRouter:
     router = APIRouter(tags=["mcp"])
+    resolved_repo_root = (repo_root or Path(__file__).resolve().parent.parent).resolve()
 
     async def _serve_mcp(request: Request, path_token: str = "") -> Response:
         header_token = _bearer_token(request)
@@ -367,7 +691,7 @@ def create_mcp_router(hub: BridgeHub, token_store: TokenStore, data_dir: Path) -
                 content=_rpc_err(None, -32600, "Batch requests are not supported"),
                 headers=_cors_headers(),
             )
-        response = await _handle_message(msg, hub, data_dir, record)
+        response = await _handle_message(msg, hub, data_dir, resolved_repo_root, on_fs_change, record)
         if response is None:
             return Response(status_code=202, headers=_cors_headers())
         accept = request.headers.get("accept", "")

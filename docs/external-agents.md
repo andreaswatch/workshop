@@ -12,21 +12,52 @@ Authorization: Bearer <agent token>
 The endpoint speaks MCP Streamable HTTP (JSON-RPC 2.0, stateless; protocol
 revisions 2025-06-18, 2025-03-26 and 2024-11-05) and is implemented in
 `backend/mcp_api.py`. It is the remote counterpart of the local stdio server
-`scripts/workshop_mcp.py`: both drive the same browser bridge
-(`backend/bridge.py`).
+`scripts/workshop_mcp.py`: both expose the same full local-agent capability set -
+the live browser bridge (`backend/bridge.py`), the sandboxed VFS & Git core of
+`backend/fs_api.py`, host command execution (`backend/exec_api.py`), and the
+workshop inventory/telemetry loaders (`backend/inventory.py`).
+
+## Tool set
+
+| Group | Tools | Scope |
+| :--- | :--- | :--- |
+| Live UI control | `ui_list_sessions`, `ui_get_state`, `ui_list_plugins`, `ui_open_plugin`, `ui_open_file`, `ui_focus_panel`, `ui_close_panel`, `ui_call_plugin`, `solidcraft_call`, `ui_move_sidebar`, `ui_notify` | read / control |
+| Files & Git | `fs_read`, `fs_write`, `fs_tree`, `fs_search`, `fs_mkdir`, `fs_move`, `fs_delete`, `git_status`, `git_diff`, `git_commit` | files |
+| Host shell | `run_command` | shell |
+| Workshop knowledge | `inventory_get`, `machine_telemetry`, `cad_list_files` | read |
+
+File paths are relative to workshop-data (`index.yaml`, `specs/...`,
+`projects/...`) or prefixed `@os/` for the Workshop OS repository (`backend/`,
+`web/`, `scripts/`, `docs/`). Only the `ui_*` and `solidcraft_call` tools need a
+connected browser session; everything else works headless.
 
 ## 1. Create an agent token
 
 Open the Workshop Web UI, Home tab, section **External Agents & MCP Access**:
 
 - Enter a token name (for example `chatgpt`, `gemini`, `claude`, `copilot`) and
-  decide whether it gets the `control` scope.
+  pick the scopes it gets (`read` is always included).
 - Scopes:
-  - `read` - `ui_list_sessions`, `ui_get_state`, `ui_list_plugins`.
-  - `control` - everything that changes the UI (`ui_open_plugin`, `ui_open_file`,
-    `ui_call_plugin`, `solidcraft_call`, `ui_notify`, ...).
+  - `read` - `ui_list_sessions`, `ui_get_state`, `ui_list_plugins`,
+    `inventory_get`, `machine_telemetry`, `cad_list_files`.
+  - `control` - everything that changes the UI (`ui_open_plugin`,
+    `ui_open_file`, `ui_call_plugin`, `solidcraft_call`, `ui_notify`, ...).
+  - `files` - sandboxed file access (read/write/tree/search/move/delete) in
+    workshop-data **and** the Workshop OS repo, plus `git_status` /
+    `git_diff` / `git_commit` in the private data repo.
+  - `shell` - `run_command`: execute shell commands on the Workshop OS host
+    with the same rights a local coding agent has. Treat such a token like an
+    operator login; only grant it to agents you fully trust.
 - The token is shown exactly once. Copy it into the agent configuration.
 - Revoke a token at any time; revocation takes effect immediately.
+- **Existing tokens can be extended or reduced afterwards** without re-issuing
+  the secret: in the Home tab's token list, click a scope badge (`+ control`,
+  `+ files`, `+ shell`) to grant or remove that scope (API:
+  `POST /api/tokens/{id}/scopes` with `{"scopes": ["read", ...]}`). Use this to
+  upgrade tokens that were created before a capability update.
+
+OAuth clients (Gemini custom apps) request scopes as a space- or comma-separated
+`scope` parameter during the authorization flow (`read control files shell`).
 
 Tokens live in `<data-dir>/agent-tokens.yaml`, stored as SHA-256 hashes only
 (never plaintext), together with name, scopes, creation time and last use.
@@ -214,9 +245,9 @@ the target in this order:
 Use `ui_list_sessions` to discover session names; the UI itself lists
 connected sessions in the same Home section.
 
-If no browser session is connected, control tools return a tool error (`isError:
-true`) explaining that a session is required; `ui_list_sessions` and
-`ui_list_plugins` still work.
+If no browser session is connected, the `ui_*` and `solidcraft_call` tools return
+a tool error (`isError: true`) explaining that a session is required; all other
+tools (files, Git, shell, inventory, telemetry) work without a browser session.
 
 ## 5. Security notes
 
@@ -224,9 +255,13 @@ true`) explaining that a session is required; `ui_list_sessions` and
   agent configuration, never in URLs or logs.
 - Give each agent its own token with the smallest scope it needs; revoke
   instead of sharing.
-- `control` tokens can drive the UI, open files and run plugin actions - treat
-  them like an operator session.
-- Everything else (`/api/*`, the UI) stays behind the NPM Access List. The
-  loopback-only bridge endpoints (`/api/bridge/call`, ...) are not exposed by
-  `/mcp`; external agents only get the curated tool list above.
+- `control` tokens can drive the UI, `files` tokens can read and modify
+  workshop-data and the Workshop OS repo - treat them like an operator session.
+- `shell` tokens can run arbitrary commands on the host as the Workshop Web OS
+  service user. Grant `shell` only to agents you fully trust, and prefer
+  `files`/`control` where they suffice.
+- Everything else (`/api/*`, the UI, the loopback terminal) stays behind the NPM
+  Access List. External agents only get the tools above through `/mcp`, all
+  sandboxed or scope-checked; the raw loopback endpoints
+  (`/api/bridge/call`, `/api/fs/*`, `/api/exec`, ...) are not exposed publicly.
 - Rate limiting in NPM (`limit_req`) per subdomain is recommended.

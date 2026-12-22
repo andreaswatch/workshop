@@ -40,7 +40,7 @@ This workspace also runs the **Workshop Web OS**: a FastAPI backend (`scripts/we
 
 ### Access Path 1: MCP Server (preferred when available)
 
-`scripts/workshop_mcp.py` is a stdio MCP server that exposes the bridge as tools. Register it in any MCP-capable agent and set `WORKSHOP_UI_URL` (default `http://127.0.0.1:8090`):
+`scripts/workshop_mcp.py` is a stdio MCP server that exposes the same full local-agent capability set over loopback HTTP. Register it in any MCP-capable agent and set `WORKSHOP_UI_URL` (default `http://127.0.0.1:8090`):
 
 - `ui_get_state` / `ui_list_clients` / `ui_list_plugins` - inspect open panels, active plugin/file, connected clients.
 - `ui_open_plugin(plugin_id, params?, position?)` - open or split a plugin (`right`, `left`, `bottom`).
@@ -48,8 +48,12 @@ This workspace also runs the **Workshop Web OS**: a FastAPI backend (`scripts/we
 - `ui_call_plugin(plugin_id, action, params?)` - invoke a plugin action.
 - `solidcraft_call(action, params?)` - drive SolidCraft 3D CAD directly.
 - `ui_move_sidebar` / `ui_notify` - arrange sidebars, show toasts.
+- `fs_read` / `fs_write` / `fs_tree` / `fs_search` / `fs_mkdir` / `fs_move` / `fs_delete` - sandboxed file access to `data/` and, with `@os/`-prefixed paths, the Workshop OS repo (offset/limit slicing, ETag concurrency guard).
+- `git_status` / `git_diff` / `git_commit` - Git in the private `data/` repository (commit only when the user asks).
+- `run_command(command, cwd?, timeout?)` - run a shell command on the host (same rights as a local agent; never `systemctl --user restart`, use `scripts/restart_services.sh`).
+- `inventory_get` / `machine_telemetry` / `cad_list_files` - workshop inventory, live Moonraker telemetry, CAD file index.
 
-For external agents and chatbots that cannot run a local stdio server, the Web UI also serves the same tools over MCP Streamable HTTP at `POST /mcp`, authenticated with per-agent bearer tokens (`read` / `control` scopes) managed in the Home tab. Setup and client configs: [docs/external-agents.md](./docs/external-agents.md).
+For external agents and chatbots that cannot run a local stdio server, the Web UI also serves the same tools over MCP Streamable HTTP at `POST /mcp`, authenticated with per-agent bearer tokens (`read` / `control` / `files` / `shell` scopes) managed in the Home tab. Setup and client configs: [docs/external-agents.md](./docs/external-agents.md).
 
 ### Access Path 2: Loopback HTTP Bridge (works from any shell)
 

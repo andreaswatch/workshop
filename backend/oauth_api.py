@@ -32,7 +32,7 @@ from typing import Any
 from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from backend.tokens import SCOPE_CONTROL, SCOPE_READ, TokenStore
+from backend.tokens import SCOPE_CONTROL, SCOPE_READ, VALID_SCOPES, TokenStore
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 if str(_SCRIPTS_DIR) not in sys.path:
@@ -142,7 +142,7 @@ def create_oauth_router(token_store: TokenStore, data_dir: Path) -> APIRouter:
             "grant_types_supported": ["authorization_code"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
-            "scopes_supported": [SCOPE_READ, SCOPE_CONTROL],
+            "scopes_supported": list(VALID_SCOPES),
             "resource": f"{base}/mcp",
         }
 
@@ -151,7 +151,7 @@ def create_oauth_router(token_store: TokenStore, data_dir: Path) -> APIRouter:
         return {
             "resource": f"{base}/mcp",
             "authorization_servers": [f"{base}/mcp"],
-            "scopes_supported": [SCOPE_READ, SCOPE_CONTROL],
+            "scopes_supported": list(VALID_SCOPES),
         }
 
     @router.get("/.well-known/oauth-authorization-server")

@@ -108,6 +108,12 @@ export const hostApi = {
       jsonFetch<{ ok: boolean; id: string }>(`/api/tokens/${encodeURIComponent(id)}/revoke`, {
         method: "POST",
       }),
+    updateScopes: (id: string, scopes: string[]) =>
+      jsonFetch<{ ok: boolean; record: AgentToken }>(`/api/tokens/${encodeURIComponent(id)}/scopes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scopes }),
+      }),
   },
 
   fs: {

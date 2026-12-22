@@ -119,6 +119,9 @@ Methods: `ui.open_plugin`, `ui.open_file`, `ui.focus_panel`, `ui.close_panel`, `
 - `ui_call_plugin(plugin_id, action, params?)` — Drive any plugin (`workshop`, `files`, `solidcraft`, or drop-in plugins).
 - `solidcraft_call(action, params?)` — Live SolidCraft 3D CAD automation (`open_file`, `insert_file`, `save_file`, `execute`, `batch`, `inspect`, `commands`, `screenshot`).
 - `ui_notify(message, level?)` — Show a toast notification in the browser.
+- `fs_read` / `fs_write` / `fs_tree` / `fs_search` / `fs_mkdir` / `fs_move` / `fs_delete` — Sandboxed file access to workshop-data and, with `@os/` paths, the Workshop OS repo; plus `git_status` / `git_diff` / `git_commit` in the private data repo.
+- `run_command(command, cwd?, timeout?)` — Shell on the host (use `scripts/restart_services.sh`, never `systemctl --user restart`).
+- `inventory_get()` / `machine_telemetry(machine_id?)` / `cad_list_files()` — Workshop inventory, live Moonraker telemetry, CAD file index.
 
 ## 3. SolidCraft Web Server Storage & CAD Import
 

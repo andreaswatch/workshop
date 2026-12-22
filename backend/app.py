@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from backend.bridge import BridgeHub, create_bridge_router
 from backend.cad_proxy import create_cad_proxy_router
+from backend.exec_api import create_exec_router
 from backend.fs_api import create_fs_router, safe_resolve
 from backend.inventory import (
     REPO_ROOT,
@@ -53,6 +54,10 @@ class TokenCreateBody(BaseModel):
     name: str
     scopes: list[str] | None = None
     default_session: str = ""
+
+
+class TokenScopesBody(BaseModel):
+    scopes: list[str] | None = None
 
 
 def create_app(
@@ -102,7 +107,16 @@ def create_app(
     app.include_router(create_voice_router(get_data_dir))
     app.include_router(create_cad_proxy_router())
     app.include_router(create_oauth_router(token_store, data_dir))
-    app.include_router(create_mcp_router(hub, token_store, data_dir))
+    app.include_router(create_exec_router(get_data_dir, get_repo_root))
+    app.include_router(
+        create_mcp_router(
+            hub,
+            token_store,
+            data_dir,
+            repo_root=get_repo_root(),
+            on_fs_change=on_fs_change,
+        )
+    )
     @app.get("/api/sessions")
     def api_sessions() -> dict:
         """Connected browser sessions (read-only metadata; control stays loopback-only)."""
@@ -125,6 +139,18 @@ def create_app(
         if not token_store.revoke(token_id):
             raise HTTPException(status_code=404, detail="Token not found or already revoked")
         return {"ok": True, "id": token_id}
+
+    @app.post("/api/tokens/{token_id}/scopes")
+    def api_tokens_update_scopes(token_id: str, body: TokenScopesBody | None = None) -> dict:
+        """Extend or reduce a token's scopes without re-issuing its secret."""
+        scopes = body.scopes if body is not None else None
+        try:
+            record = token_store.update_scopes(token_id, scopes)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if record is None:
+            raise HTTPException(status_code=404, detail="Token not found or already revoked")
+        return {"ok": True, "record": record}
 
     @app.get("/api/config")
     def api_config() -> dict:

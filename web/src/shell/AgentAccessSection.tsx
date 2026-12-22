@@ -28,6 +28,8 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
   const [tokenName, setTokenName] = useState("");
   const [defaultSession, setDefaultSession] = useState("");
   const [allowControl, setAllowControl] = useState(true);
+  const [allowFiles, setAllowFiles] = useState(true);
+  const [allowShell, setAllowShell] = useState(false);
   const [freshToken, setFreshToken] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,7 +71,12 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
     try {
       const res = await hostApi.tokens.create(
         name,
-        allowControl ? ["read", "control"] : ["read"],
+        [
+          "read",
+          ...(allowControl ? ["control"] : []),
+          ...(allowFiles ? ["files"] : []),
+          ...(allowShell ? ["shell"] : []),
+        ],
         defaultSession.trim()
       );
       setFreshToken(res.token);
@@ -87,6 +94,26 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
     setError(null);
     try {
       await hostApi.tokens.revoke(id);
+      refresh();
+    } catch (err: any) {
+      setError(err?.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleScope = async (token: AgentToken, scope: "control" | "files" | "shell") => {
+    const has = token.scopes.includes(scope);
+    const next = [
+      "read",
+      ...(["control", "files", "shell"] as const).filter((s) =>
+        s === scope ? !has : token.scopes.includes(s)
+      ),
+    ];
+    setBusy(true);
+    setError(null);
+    try {
+      await hostApi.tokens.updateScopes(token.id, next);
       refresh();
     } catch (err: any) {
       setError(err?.message || String(err));
@@ -168,9 +195,17 @@ Header: Authorization: Bearer <agent token>`}</pre>
             onChange={(e) => setDefaultSession(e.target.value)}
             title="Tools without an explicit session argument target this named browser session"
           />
-          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }} title="Drive the live UI: open plugins/files, plugin actions, SolidCraft">
             <input type="checkbox" checked={allowControl} onChange={(e) => setAllowControl(e.target.checked)} />
             control (drive UI)
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }} title="Read/write workshop-data and the Workshop OS repo via fs_* and git_* MCP tools">
+            <input type="checkbox" checked={allowFiles} onChange={(e) => setAllowFiles(e.target.checked)} />
+            files (read/write)
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }} title="Run shell commands on the host via the run_command MCP tool (full local-agent parity)">
+            <input type="checkbox" checked={allowShell} onChange={(e) => setAllowShell(e.target.checked)} />
+            shell (run commands)
           </label>
           <button className="btn btn-primary" disabled={busy} onClick={createToken}>
             Create token
@@ -180,8 +215,10 @@ Header: Authorization: Bearer <agent token>`}</pre>
           </button>
         </div>
         <p className="ws-card-sub">
-          Without <code>control</code> a token is read-only (list sessions, inspect state, list plugins). The
-          default session is used when an agent does not name a session explicitly.
+          Every token includes <code>read</code> (sessions, state, plugins, inventory). <code>control</code> drives the
+          live UI, <code>files</code> reads/writes workshop-data and the Workshop OS repo (incl. Git), <code>shell</code>{" "}
+          runs commands on the host &mdash; treat <code>shell</code> tokens like an operator login. The default session
+          is used when an agent does not name a session explicitly.
         </p>
         {error && <p style={{ color: "var(--red)", margin: "6px 0" }}>{error}</p>}
         {freshToken && (
@@ -239,11 +276,46 @@ Header: Authorization: Bearer <agent token>`}</pre>
                       → {t.default_session}
                     </span>
                   )}
-                  {t.scopes.map((s) => (
-                    <span key={s} className={`badge ${s === "control" ? "badge-warn" : "badge-info"}`}>
-                      {s}
-                    </span>
-                  ))}
+                  <span className="badge badge-info" title="Always included: sessions, state, plugins, inventory">
+                    read
+                  </span>
+                  {(["control", "files", "shell"] as const).map((s) => {
+                    const granted = t.scopes.includes(s);
+                    const disabled = t.revoked || busy;
+                    const titles: Record<string, string> = {
+                      control: "Drive the live UI (plugins, files, SolidCraft)",
+                      files: "Read/write workshop-data and the Workshop OS repo incl. Git",
+                      shell: "Run shell commands on the host (full local-agent parity)",
+                    };
+                    const labels: Record<string, string> = {
+                      control: "control",
+                      files: "files",
+                      shell: "shell",
+                    };
+                    return (
+                      <button
+                        key={s}
+                        className={`badge ${s === "shell" ? "badge-err" : "badge-warn"}`}
+                        disabled={disabled}
+                        title={
+                          granted
+                            ? `${titles[s]} - granted. Click to remove this scope from the token.`
+                            : `${titles[s]} - NOT granted. Click to grant it to this token.`
+                        }
+                        onClick={() => toggleScope(t, s)}
+                        style={{
+                          cursor: disabled ? "default" : "pointer",
+                          opacity: granted ? 1 : 0.38,
+                          borderStyle: granted ? "solid" : "dashed",
+                          padding: "2px 8px",
+                          fontSize: "0.8rem",
+                          font: "inherit",
+                        }}
+                      >
+                        {granted ? labels[s] : `+ ${labels[s]}`}
+                      </button>
+                    );
+                  })}
                   {t.revoked ? (
                     <span className="badge badge-err">revoked</span>
                   ) : (
@@ -252,6 +324,7 @@ Header: Authorization: Bearer <agent token>`}</pre>
                 </div>
                 <div className="ws-card-sub" style={{ marginTop: 4 }}>
                   Created {formatTime(t.created_at)} · Last used {formatTime(t.last_used_at)}
+                  {!t.revoked && " · click a scope badge to grant or remove it"}
                 </div>
               </div>
               {!t.revoked && (

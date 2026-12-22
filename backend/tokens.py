@@ -19,7 +19,9 @@ TOKEN_FILE_NAME = "agent-tokens.yaml"
 TOKEN_PREFIX = "wsk"
 SCOPE_READ = "read"
 SCOPE_CONTROL = "control"
-VALID_SCOPES = (SCOPE_READ, SCOPE_CONTROL)
+SCOPE_FILES = "files"
+SCOPE_SHELL = "shell"
+VALID_SCOPES = (SCOPE_READ, SCOPE_CONTROL, SCOPE_FILES, SCOPE_SHELL)
 _LAST_USED_WRITE_INTERVAL = 60.0
 
 
@@ -106,6 +108,22 @@ class TokenStore:
                     self._save_locked()
                     return True
         return False
+
+    def update_scopes(self, token_id: str, scopes: list[str] | None) -> dict[str, Any] | None:
+        """Change the scopes of an existing (non-revoked) token; returns the public record."""
+        requested = [s for s in (scopes or []) if s]
+        bad = [s for s in requested if s not in VALID_SCOPES]
+        if bad:
+            raise ValueError(f"Unknown scope(s): {', '.join(bad)}")
+        if SCOPE_CONTROL in requested and SCOPE_READ not in requested:
+            requested.insert(0, SCOPE_READ)
+        with self._lock:
+            for t in self._tokens:
+                if t.get("id") == token_id and not t.get("revoked"):
+                    t["scopes"] = requested
+                    self._save_locked()
+                    return self._public(t)
+        return None
 
     def verify(self, token: str) -> dict[str, Any] | None:
         """Return the token record (with scopes) if valid, else ``None``."""

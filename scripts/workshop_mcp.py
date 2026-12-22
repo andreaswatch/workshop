@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""MCP server allowing Antigravity or OpenCode to inspect and control the live Workshop Web OS UI.
+"""MCP server allowing Antigravity, OpenCode or any MCP client to inspect and control
+the live Workshop Web OS UI and workspace.
 
 Connects over loopback HTTP to the local Workshop Web UI backend (default http://127.0.0.1:8090)
-and exposes tools to inspect open panels, switch plugins, open files from workshop-data,
-invoke plugin actions (Workshop Navigator, Files/Editor, SolidCraft 3D CAD, drop-in plugins),
-and capture SolidCraft viewport screenshots.
+and exposes the full local-agent capability set:
+- live UI control (open plugins/files, plugin actions, SolidCraft CAD, screenshots),
+- sandboxed file access to workshop-data and the Workshop OS repo (fs_* tools),
+- Git status/diff/commit in the private data repository,
+- host command execution (run_command), and
+- workshop inventory, CAD file index and live Moonraker telemetry.
 """
 
 from __future__ import annotations
@@ -26,9 +30,15 @@ WORKSHOP_UI_URL = os.environ.get("WORKSHOP_UI_URL", "http://127.0.0.1:8090").rst
 mcp = _MCPServerCls(
     "workshop-ui",
     instructions=(
-        "Controls the user's live Workshop Web OS browser session. "
-        "Call ui_get_state first to see which plugins, panels, and files are currently open, "
-        "then use ui_open_plugin, ui_open_file, ui_call_plugin, or solidcraft_call to drive the UI live."
+        "Full access to the user's Workshop Web OS, equivalent to a local coding agent. "
+        "Call ui_get_state / ui_list_sessions first to see the live browser sessions, then use "
+        "ui_open_plugin, ui_open_file, ui_call_plugin, or solidcraft_call to drive the UI live. "
+        "Use the fs_* tools for workshop-data ('index.yaml', 'specs/...', 'projects/...') and "
+        "@os/-prefixed paths for the Workshop OS repo; keep data/index.yaml synchronized when "
+        "adding registry IDs. git_status/git_diff/git_commit operate on the private data repo "
+        "(commit only when the user asks). run_command executes shell commands on the host - "
+        "never restart services with systemctl (it blocks); use scripts/restart_services.sh. "
+        "inventory_get, machine_telemetry and cad_list_files provide workshop knowledge."
     ),
 )
 
@@ -237,6 +247,196 @@ def ui_notify(
         "ui.notify",
         {"message": message, "level": level},
         client_id=client_id,
+    )
+
+
+@mcp.tool()
+def inventory_get() -> dict[str, Any]:
+    """Full workshop inventory from data/index.yaml merged with all spec files: machines, accessories, furniture, rooms, and projects (with tasks.md and file lists)."""
+    return _http_json("GET", "/api/inventory")
+
+
+@mcp.tool()
+def machine_telemetry(machine_id: str | None = None) -> dict[str, Any]:
+    """Live Moonraker telemetry (printer state, active file, toolheads, filament) for the configured 3D printer.
+
+    Args:
+        machine_id: Optional machine ID (e.g. 'M-001'); default: first Moonraker-enabled machine.
+    """
+    qs = f"?id={urllib.parse.quote(machine_id)}" if machine_id else ""
+    return _http_json("GET", f"/api/snapmaker-live{qs}", timeout=10.0)
+
+
+@mcp.tool()
+def cad_list_files() -> dict[str, Any]:
+    """List SolidCraft CAD and mesh files (.sc, .step, .stl, .glb, .3mf, .obj, ...) under workshop-data projects."""
+    return _http_json("GET", "/api/cad-files")
+
+
+@mcp.tool()
+def fs_read(path: str, offset: int | None = None, limit: int | None = None) -> dict[str, Any]:
+    """Read a file (text or metadata for binary) from workshop-data or the Workshop OS repo.
+
+    Args:
+        path: Wire path: data-relative (e.g. 'index.yaml', 'specs/machines/M-001.yaml') or '@os/'-prefixed (e.g. '@os/scripts/web_ui.py').
+        offset: Optional first line to return (1-based) for large files.
+        limit: Optional number of lines to return.
+    """
+    qs = f"?path={urllib.parse.quote(path)}"
+    if offset is not None:
+        qs += f"&offset={int(offset)}"
+    if limit is not None:
+        qs += f"&limit={int(limit)}"
+    return _http_json("GET", f"/api/fs/read{qs}")
+
+
+@mcp.tool()
+def fs_write(
+    path: str,
+    content: str,
+    expected_etag: str | None = None,
+    create_parents: bool = True,
+) -> dict[str, Any]:
+    """Write a file atomically inside the sandbox (creates parent directories).
+
+    Args:
+        path: Wire path: data-relative or '@os/'-prefixed for the Workshop OS repo.
+        content: Full file content (UTF-8 text).
+        expected_etag: Optional concurrency guard from a previous fs_read.
+        create_parents: Create missing parent directories (default True).
+    """
+    return _http_json(
+        "PUT",
+        "/api/fs/write",
+        {
+            "path": path,
+            "content": content,
+            "expected_etag": expected_etag,
+            "create_parents": create_parents,
+        },
+    )
+
+
+@mcp.tool()
+def fs_tree(path: str = "", depth: int = 4, include_hidden: bool = False) -> dict[str, Any]:
+    """Directory tree (depth-limited) of workshop-data or, with '@os/', the Workshop OS repo.
+
+    Args:
+        path: Optional directory wire path; default: workshop-data root.
+        depth: Tree depth (1-10, default 4).
+        include_hidden: Include hidden files (default False).
+    """
+    qs = (
+        f"?path={urllib.parse.quote(path)}&depth={int(depth)}"
+        f"&include_hidden={'true' if include_hidden else 'false'}"
+    )
+    return _http_json("GET", f"/api/fs/tree{qs}")
+
+
+@mcp.tool()
+def fs_search(
+    pattern: str,
+    path: str = "",
+    include: str = "",
+    max_results: int = 100,
+) -> dict[str, Any]:
+    """Grep-style regex content search across sandboxed files; returns path, line number and line text.
+
+    Args:
+        pattern: Regular expression to match per line.
+        path: Optional directory/file wire path; default: workshop-data root.
+        include: Optional comma-separated filename globs (e.g. '*.yaml,*.md').
+        max_results: Cap on returned matches (1-500, default 100).
+    """
+    qs = (
+        f"?pattern={urllib.parse.quote(pattern)}&path={urllib.parse.quote(path)}"
+        f"&include={urllib.parse.quote(include)}&max_results={int(max_results)}"
+    )
+    return _http_json("GET", f"/api/fs/search{qs}", timeout=40.0)
+
+
+@mcp.tool()
+def fs_mkdir(path: str) -> dict[str, Any]:
+    """Create a directory (including parents).
+
+    Args:
+        path: Wire path of the new directory.
+    """
+    return _http_json("POST", "/api/fs/mkdir", {"path": path})
+
+
+@mcp.tool()
+def fs_move(src: str, dst: str) -> dict[str, Any]:
+    """Move or rename a file or directory within the same root (data or OS).
+
+    Args:
+        src: Source wire path.
+        dst: Destination wire path (must not exist yet).
+    """
+    return _http_json("POST", "/api/fs/move", {"src": src, "dst": dst})
+
+
+@mcp.tool()
+def fs_delete(path: str) -> dict[str, Any]:
+    """Delete a file or directory (recursively) inside the sandbox.
+
+    Args:
+        path: Wire path to delete.
+    """
+    return _http_json("DELETE", f"/api/fs/delete?path={urllib.parse.quote(path)}")
+
+
+@mcp.tool()
+def git_status() -> dict[str, Any]:
+    """Git status of the private workshop-data repository (branch and changed paths)."""
+    return _http_json("GET", "/api/fs/git/status")
+
+
+@mcp.tool()
+def git_diff(path: str | None = None) -> dict[str, Any]:
+    """Uncommitted diff of the workshop-data repository, optionally limited to one path.
+
+    Args:
+        path: Optional path relative to workshop-data.
+    """
+    qs = f"?path={urllib.parse.quote(path)}" if path else ""
+    return _http_json("GET", f"/api/fs/git/diff{qs}", timeout=30.0)
+
+
+@mcp.tool()
+def git_commit(message: str, paths: list[str] | None = None) -> dict[str, Any]:
+    """Stage and commit in the workshop-data repository. Commit only when the user asks.
+
+    Args:
+        message: Commit message.
+        paths: Optional paths to stage; default: all changes.
+    """
+    return _http_json(
+        "POST",
+        "/api/fs/git/commit",
+        {"message": message, "paths": paths},
+        timeout=30.0,
+    )
+
+
+@mcp.tool()
+def run_command(command: str, cwd: str | None = None, timeout: float = 60.0) -> dict[str, Any]:
+    """Run a shell command on the Workshop OS host with bash (same access as a local agent).
+
+    Default cwd is the Workshop OS repo root; pass cwd='data' for the private data repo
+    or an '@os/' path. Caution: never restart services with systemctl --user restart
+    (it blocks the agent); use scripts/restart_services.sh [web|agents|all] instead.
+
+    Args:
+        command: Shell command line to execute.
+        cwd: Optional working directory (wire path or 'data'); default: Workshop OS repo root.
+        timeout: Seconds until the command is killed (default 60, max 600).
+    """
+    return _http_json(
+        "POST",
+        "/api/exec",
+        {"command": command, "cwd": cwd, "timeout": timeout},
+        timeout=min(float(timeout), 600.0) + 15.0,
     )
 
 
