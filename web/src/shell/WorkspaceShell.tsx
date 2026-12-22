@@ -305,6 +305,18 @@ export const WorkspaceShell: React.FC = () => {
   const [mobileOpencodeOpen, setMobileOpencodeOpen] = useState<boolean>(false);
   const [voiceOpen, setVoiceOpen] = useState<boolean>(false);
 
+  // Global hotkey (Alt+V) so Voice Chat stays reachable even if sidebars/rails are hidden.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "v") {
+        event.preventDefault();
+        setVoiceOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const [openPanels, setOpenPanels] = useState<OpenPanelRecord[]>([
     {
       panelId: HOME_PANEL_ID,
