@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
+from backend.acp import create_acp_router
 from backend.bridge import BridgeHub, create_bridge_router
 from backend.cad_proxy import create_cad_proxy_router
 from backend.exec_api import create_exec_router
@@ -104,6 +105,7 @@ def create_app(
     app.include_router(create_plugins_router(get_data_dir))
     app.include_router(create_bridge_router(hub))
     app.include_router(create_terminal_router(get_data_dir, get_repo_root))
+    app.include_router(create_acp_router(get_data_dir, get_repo_root))
     app.include_router(create_voice_router(get_data_dir))
     app.include_router(create_cad_proxy_router())
     app.include_router(create_oauth_router(token_store, data_dir))

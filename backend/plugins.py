@@ -14,6 +14,21 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 BUILTIN_PLUGINS: list[dict[str, Any]] = [
     {
+        "id": "acp",
+        "name": "AI Chat (ACP)",
+        "shortName": "AI Chat",
+        "description": "Native chat workbench for Antigravity (`agy acp`) and OpenCode (`opencode acp`) using your existing subscriptions.",
+        "icon": "sparkles",
+        "kind": "builtin",
+        "singleton": True,
+        "order": 5,
+        "fileExtensions": [],
+        "permissions": ["shell", "fs:read", "fs:write"],
+        "agentActions": [
+            {"name": "focus", "description": "Focus the native ACP AI Chat tab"},
+        ],
+    },
+    {
         "id": "workshop",
         "name": "Workshop Editor",
         "shortName": "Workshop",

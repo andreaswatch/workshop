@@ -32,6 +32,7 @@ These directives apply to every AI agent working in this workspace (OpenCode, An
 
 ## Operational Notes (all agents)
 
+- **Always rebuild and commit `web/dist/` after frontend changes.** Because `web/dist/` is tracked in Git and the UI's **Check for Updates** (`POST /api/update` → `git pull --ff-only`) + **Restart Server** (`POST /api/restart`) buttons deploy directly from the repo without running Node, every change under `web/src/` must be followed by `npm run build` inside `web/` with the updated `web/dist/` committed (and pushed when requested/appropriate for deployment).
 - **Never restart the services interactively.** `systemctl --user restart workshop-web.service workshop-agents.service` blocks for a long time (stopping `workshop-agents` waits on the agy-hub / opencode subprocess tree, 120+ tasks) and hangs agent tool calls. Always use `scripts/restart_services.sh [web|agents|all]` (detached, fire-and-forget) and then poll `systemctl --user is-active workshop-web.service` and the process uptimes via `ps -eo etime,cmd | rg web_ui` until they are fresh.
 
 ## Workshop Web OS Capabilities (All Agents)

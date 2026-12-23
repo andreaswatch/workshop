@@ -8,6 +8,7 @@ import {
   PanelLeftClose,
   PanelRightClose,
   RefreshCw,
+  Sparkles,
   Terminal,
   X,
 } from "lucide-react";
@@ -160,6 +161,15 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
               onClick={onToggleVoice}
             >
               <Mic size={14} />
+            </button>
+          )}
+          {onOpenPlugin && (
+            <button
+              className="btn btn-ghost btn-icon"
+              title={`Open ${text.shortTitle} in native AI Chat (ACP) tab`}
+              onClick={() => onOpenPlugin("acp", { agent: agentId === "opencode" ? "opencode" : "agy" })}
+            >
+              <Sparkles size={14} />
             </button>
           )}
           <button

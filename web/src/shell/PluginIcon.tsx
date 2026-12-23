@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   Printer,
   Puzzle,
+  Sparkles,
   Terminal,
   Wrench,
 } from "lucide-react";
@@ -32,6 +33,8 @@ export const PluginIcon: React.FC<{ icon?: string; size?: number }> = ({ icon, s
       return <Terminal size={size} />;
     case "grid":
       return <LayoutGrid size={size} />;
+    case "sparkles":
+      return <Sparkles size={size} />;
     default:
       return <Puzzle size={size} />;
   }
