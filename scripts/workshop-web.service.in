@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory={{REPO_ROOT}}
+Environment=PATH={{HOME}}/.opencode/bin:{{HOME}}/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart={{PYTHON_BIN}} {{REPO_ROOT}}/scripts/web_ui.py --host {{HOST}} --port {{PORT}} --data-dir {{DATA_DIR}}
 Restart=on-failure
 RestartSec=3

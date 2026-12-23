@@ -77,12 +77,46 @@ def resolve_agent_binary(agent_id: str) -> str | None:
     if found:
         return found
 
-    if agent_id == "opencode":
-        local = Path.home() / ".opencode" / "bin" / "opencode"
-        if local.is_file() and os.access(local, os.X_OK):
-            return str(local)
+    home = Path.home()
+    candidates: tuple[Path, ...] = ()
+    if agent_id == "agy":
+        candidates = (
+            home / ".local" / "bin" / "agy",
+            home / ".antigravity" / "bin" / "agy",
+            Path("/usr/local/bin/agy"),
+            Path("/usr/bin/agy"),
+        )
+    elif agent_id == "opencode":
+        candidates = (
+            home / ".opencode" / "bin" / "opencode",
+            home / ".local" / "bin" / "opencode",
+            Path("/usr/local/bin/opencode"),
+        )
+
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
 
     return None
+
+
+def _build_agent_env() -> dict[str, str]:
+    """Ensure spawned ACP CLIs inherit user bin directories even under minimal systemd PATH."""
+    env = dict(os.environ)
+    home = Path.home()
+    extra_dirs = [
+        str(home / ".opencode" / "bin"),
+        str(home / ".local" / "bin"),
+        str(home / ".antigravity" / "bin"),
+        "/usr/local/bin",
+    ]
+    current_parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+    merged: list[str] = []
+    for p in [*extra_dirs, *current_parts]:
+        if p and p not in merged:
+            merged.append(p)
+    env["PATH"] = os.pathsep.join(merged)
+    return env
 
 
 def resolve_agent_command(agent_id: str) -> list[str] | None:
@@ -231,7 +265,7 @@ def create_acp_router(
             return
 
         work_dir = _resolve_cwd(cwd, get_data_dir(), get_repo_root())
-        env = dict(os.environ)
+        env = _build_agent_env()
 
         try:
             proc = await asyncio.create_subprocess_exec(
