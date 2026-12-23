@@ -14,6 +14,21 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 BUILTIN_PLUGINS: list[dict[str, Any]] = [
     {
+        "id": "openwebui",
+        "name": "Open WebUI",
+        "shortName": "Open WebUI",
+        "description": "Full Open WebUI workspace (chat history, folders, image uploads, forks, and containerized `agy acp` + `opencode acp` via Open Terminal) embedded next to your Workshop sidebar.",
+        "icon": "message-square",
+        "kind": "builtin",
+        "singleton": True,
+        "order": 4,
+        "fileExtensions": [],
+        "permissions": [],
+        "agentActions": [
+            {"name": "focus", "description": "Focus the embedded Open WebUI tab"},
+        ],
+    },
+    {
         "id": "acp",
         "name": "AI Chat (ACP)",
         "shortName": "AI Chat",

@@ -1,0 +1,31 @@
+# Open Terminal container preloaded with unmodified Google Antigravity (`agy`)
+# and OpenCode v2 (`opencode`) CLIs in /usr/local/bin so persistent /home/user
+# volumes keep subscription OAuth logins across container updates without
+# shadowing the agent binaries.
+FROM ghcr.io/open-webui/open-terminal:latest
+
+USER root
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    git \
+    tar \
+    unzip \
+    xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# 1. Install official Google Antigravity CLI (`agy`) into /usr/local/bin
+RUN curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /usr/local/bin \
+    && chmod 0755 /usr/local/bin/agy
+
+# 2. Install official OpenCode v2 CLI (`opencode`) into /usr/local/bin
+RUN set -eux; \
+    export HOME=/tmp/opencode-install; \
+    mkdir -p "$HOME"; \
+    curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path; \
+    install -m 0755 "$HOME/.opencode/bin/opencode" /usr/local/bin/opencode; \
+    rm -rf "$HOME"
+
+USER user
+WORKDIR /home/user

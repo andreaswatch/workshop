@@ -166,6 +166,11 @@ def main() -> None:
         help="Public URL of the OpenCode UI (default: same origin, /__opencode/)",
     )
     parser.add_argument(
+        "--openwebui-url",
+        default=os.environ.get("WORKSHOP_OPENWEBUI_URL", ""),
+        help="Public URL of the Open WebUI instance (default: $WORKSHOP_OPENWEBUI_URL or http://<host>:3080)",
+    )
+    parser.add_argument(
         "--set-agent-password",
         action="store_true",
         help="Set the password for the standalone agent gateway and exit",
@@ -201,6 +206,7 @@ def main() -> None:
         solidcraft_explicit=args.solidcraft_dir,
         agents_url=args.agents_url,
         opencode_url=args.opencode_url,
+        openwebui_url=args.openwebui_url,
     )
 
     lan_ip = get_lan_ip()

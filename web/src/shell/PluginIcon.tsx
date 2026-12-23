@@ -6,6 +6,7 @@ import {
   FolderTree,
   House,
   LayoutGrid,
+  MessageSquare,
   Printer,
   Puzzle,
   Sparkles,
@@ -35,6 +36,8 @@ export const PluginIcon: React.FC<{ icon?: string; size?: number }> = ({ icon, s
       return <LayoutGrid size={size} />;
     case "sparkles":
       return <Sparkles size={size} />;
+    case "message-square":
+      return <MessageSquare size={size} />;
     default:
       return <Puzzle size={size} />;
   }

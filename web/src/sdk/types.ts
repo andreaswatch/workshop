@@ -85,6 +85,7 @@ export interface AppConfig {
   version: string;
   agents_url: string;
   opencode_url: string;
+  openwebui_url?: string;
   data_dir_name: string;
   /** Public MCP endpoint path for external agents (default "/mcp"). */
   mcp_path?: string;

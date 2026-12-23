@@ -4,6 +4,7 @@ import {
   Bot,
   ExternalLink,
   GripVertical,
+  MessageSquare,
   Mic,
   PanelLeftClose,
   PanelRightClose,
@@ -164,13 +165,22 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
             </button>
           )}
           {onOpenPlugin && (
-            <button
-              className="btn btn-ghost btn-icon"
-              title={`Open ${text.shortTitle} in native AI Chat (ACP) tab`}
-              onClick={() => onOpenPlugin("acp", { agent: agentId === "opencode" ? "opencode" : "agy" })}
-            >
-              <Sparkles size={14} />
-            </button>
+            <>
+              <button
+                className="btn btn-ghost btn-icon"
+                title="Open embedded Open WebUI tab"
+                onClick={() => onOpenPlugin("openwebui")}
+              >
+                <MessageSquare size={14} />
+              </button>
+              <button
+                className="btn btn-ghost btn-icon"
+                title={`Open ${text.shortTitle} in native AI Chat (ACP) tab`}
+                onClick={() => onOpenPlugin("acp", { agent: agentId === "opencode" ? "opencode" : "agy" })}
+              >
+                <Sparkles size={14} />
+              </button>
+            </>
           )}
           <button
             className="btn btn-ghost btn-icon"

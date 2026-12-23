@@ -33,6 +33,7 @@ import { panelIdForSelection, type ExplorerSelection } from "../plugins/workshop
 import { SolidCraftPlugin } from "../plugins/solidcraft/SolidCraftPlugin";
 import { TerminalPlugin } from "../plugins/terminal/TerminalPlugin";
 import { AcpChatPlugin } from "../plugins/acp/AcpChatPlugin";
+import { OpenWebUiPlugin } from "../plugins/openwebui/OpenWebUiPlugin";
 import { AgentSidebar } from "./AiSidebar";
 import { VoiceOverlay } from "./VoiceOverlay";
 import { PluginIcon } from "./PluginIcon";
@@ -83,6 +84,7 @@ interface OpenPanelRecord {
 }
 
 const BUILTIN_COMPONENTS: Record<string, React.FC<PluginProps>> = {
+  openwebui: OpenWebUiPlugin,
   acp: AcpChatPlugin,
   workshop: WorkshopPlugin,
   terminal: TerminalPlugin,

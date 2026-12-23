@@ -28,6 +28,7 @@ from backend.inventory import (
 )
 from backend.mcp_api import create_mcp_router
 from backend.oauth_api import create_oauth_router
+from backend.openwebui import create_openwebui_router
 from backend.plugins import create_plugins_router
 from backend.solidcraft import (
     get_solidcraft_info,
@@ -66,6 +67,7 @@ def create_app(
     solidcraft_explicit: str | None = None,
     agents_url: str = "",
     opencode_url: str = "",
+    openwebui_url: str = "",
     repo_root: Path | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Workshop Web OS", version="2.0.0")
@@ -77,6 +79,7 @@ def create_app(
     app.state.solidcraft_explicit = solidcraft_explicit
     app.state.agents_url = agents_url
     app.state.opencode_url = opencode_url
+    app.state.openwebui_url = (openwebui_url or os.environ.get("WORKSHOP_OPENWEBUI_URL", "")).strip()
     app.state.bridge_hub = hub
     app.state.token_store = token_store
 
@@ -106,6 +109,7 @@ def create_app(
     app.include_router(create_bridge_router(hub))
     app.include_router(create_terminal_router(get_data_dir, get_repo_root))
     app.include_router(create_acp_router(get_data_dir, get_repo_root))
+    app.include_router(create_openwebui_router(lambda: app.state.openwebui_url))
     app.include_router(create_voice_router(get_data_dir))
     app.include_router(create_cad_proxy_router())
     app.include_router(create_oauth_router(token_store, data_dir))
@@ -163,6 +167,7 @@ def create_app(
             "version": "2.0.0",
             "agents_url": app.state.agents_url,
             "opencode_url": app.state.opencode_url,
+            "openwebui_url": app.state.openwebui_url,
             "data_dir_name": get_data_dir().name,
             "mcp_path": "/mcp",
             # The OS tree duplicates the data tree when both roots coincide; hide it then.
